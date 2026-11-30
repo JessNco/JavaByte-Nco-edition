@@ -336,6 +336,21 @@ public final class Emulator {
         return stopped;
     }
 
+    /**
+     * The value for an entry-point parameter the config gives no value for: zero or null, as
+     * before, except where the parameter's class exists nowhere (not in the sample, not on the
+     * classpath, not in the JDK). Such a parameter is something the missing framework would
+     * have passed in, an event bus or a mod container, and a placeholder lets the entry point
+     * use it and carry on where null would end the run at the first call.
+     */
+    private static Object placeholderFor(VirtualMachine vm, Type type) {
+        if (type.getSort() == Type.OBJECT && vm.classes.find(type.getInternalName()) == null
+                && vm.host.findClass(type.getInternalName()) == null) {
+            return new dev.javabyte.model.PhantomObject(type.getInternalName());
+        }
+        return InvocationRouter.configValue(null, type);
+    }
+
     private static void invokeEntry(VirtualMachine vm, EmulatorConfig.EntryPoint entry, String className) {
         GuestClass cls = vm.classes.find(className);
         if (cls == null) {
@@ -360,10 +375,17 @@ public final class Emulator {
             args[0] = entry.args.stream().map(String::valueOf).toArray(String[]::new);
         } else {
             for (int i = 0; i < args.length; i++) {
-                args[i] = InvocationRouter.configValue(i < entry.args.size() ? entry.args.get(i) : null, method.argTypes[i]);
+                Object given = i < entry.args.size() ? entry.args.get(i) : null;
+                args[i] = given == null ? placeholderFor(vm, method.argTypes[i]) : InvocationRouter.configValue(given, method.argTypes[i]);
             }
         }
         vm.events.add("lifecycle", "entry", "method", method.id);
+        if ("<init>".equals(methodName)) {
+            // A constructor is the entry point where a framework builds the object itself and
+            // calls nothing else by name: a Forge mod class, for one. Building it is the run.
+            vm.instantiate(className, method.desc, args);
+            return;
+        }
         Object receiver = null;
         if (method.isStatic) {
             vm.ensureInitialised(cls);

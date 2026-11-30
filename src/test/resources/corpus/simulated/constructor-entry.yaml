@@ -1,0 +1,13 @@
+description: A class whose work starts in a constructor that a framework calls, as a Forge mod's does. The constructor is the entry point, and the framework object it is given is a placeholder.
+techniques: [constructor-entry, phantom]
+fixture: dev.javabyte.guest.sim.ModEntry
+stages:
+  - name: construct
+    config:
+      entryPoints: [{type: method, class: dev.javabyte.guest.sim.ModEntry, method: '<init>', args: [null, forge]}]
+    expect:
+      outcomes: [completed]
+      stdout: ['^constructed for forge$', '^registered$']
+      events:
+        - {category: lifecycle, action: entry, where: {method: 'ModEntry\.<init>'}}
+        - {category: policy, action: phantom-call, where: {method: 'ModBus\.register'}, because: 'the missing framework object must be a placeholder that records the call, not null'}

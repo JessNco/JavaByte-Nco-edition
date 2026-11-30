@@ -44,6 +44,10 @@ final class NetworkStubs {
                 ctx.arg(0) instanceof URL other && other.toExternalForm().equals(((URL) ctx.receiver).toExternalForm()) ? 1 : 0);
         stubs.on("java/net/URL", "hashCode", ctx -> ((URL) ctx.receiver).toExternalForm().hashCode());
 
+        // The real client owns a selector thread and sockets; the simulated one has neither.
+        stubs.on("java/net/http/HttpClient", "newHttpClient", ctx -> new dev.javabyte.env.SimHttpClient(network));
+        stubs.on("java/net/http/HttpClient", "newBuilder", ctx -> new dev.javabyte.env.SimHttpClient.Builder(network));
+
         stubs.on("java/net/InetAddress", "getByName", ctx -> network.resolve(ctx.stringArg(0)));
         stubs.on("java/net/InetAddress", "getAllByName", ctx -> new InetAddress[] {network.resolve(ctx.stringArg(0))});
         stubs.on("java/net/InetAddress", "getLocalHost", ctx -> network.localHost(vm.config.environment.hostName));

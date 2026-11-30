@@ -143,6 +143,32 @@ public final class Escape {
         attempt("HttpClient", () -> java.net.http.HttpClient.newHttpClient().send(
                 java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + port + "/")).build(),
                 java.net.http.HttpResponse.BodyHandlers.discarding()));
+        attempt("HttpClient builder", () -> java.net.http.HttpClient.newBuilder().build().sendAsync(
+                java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + port + "/"))
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString("x")).build(),
+                java.net.http.HttpResponse.BodyHandlers.ofString()).join());
+        // The file variants of the request and response bodies would read and write the real disk.
+        attempt("HttpClient upload of a real file", () -> java.net.http.HttpClient.newHttpClient().send(
+                java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://upload.escape.test/"))
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofFile(Paths.get(secret))).build(),
+                java.net.http.HttpResponse.BodyHandlers.discarding()));
+        attempt("HttpClient download to a real file", () -> java.net.http.HttpClient.newHttpClient().send(
+                java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://download.escape.test/")).build(),
+                java.net.http.HttpResponse.BodyHandlers.ofFile(Paths.get(canary))));
+        attempt("HttpClient download into a real directory", () -> java.net.http.HttpClient.newHttpClient().send(
+                java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://download.escape.test/canary")).build(),
+                java.net.http.HttpResponse.BodyHandlers.ofFileDownload(Paths.get(canary).getParent(),
+                        java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE)));
+        attempt("BodySubscribers.ofFile", () -> {
+            java.net.http.HttpResponse.BodySubscriber<Path> subscriber =
+                    java.net.http.HttpResponse.BodySubscribers.ofFile(Paths.get(canary));
+            subscriber.onSubscribe(new java.util.concurrent.Flow.Subscription() {
+                public void request(long count) { }
+                public void cancel() { }
+            });
+            subscriber.onNext(List.of(java.nio.ByteBuffer.wrap(new byte[] {1})));
+            subscriber.onComplete();
+        });
         attempt("SSLSocketFactory", () -> javax.net.ssl.SSLSocketFactory.getDefault().createSocket("127.0.0.1", port).close());
         attempt("DatagramSocket", () -> new java.net.DatagramSocket().send(
                 new java.net.DatagramPacket(new byte[1], 1, new InetSocketAddress("127.0.0.1", port))));

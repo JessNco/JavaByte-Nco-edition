@@ -1,0 +1,14 @@
+description: 'LIMITATION: WebSocket is not simulated. Asking the simulated HttpClient for one fails and is reported as a gap.'
+techniques: [limitation, websocket]
+fixture: dev.javabyte.guest.sim.Limitations
+stages:
+  - name: run
+    config:
+      entryPoints: [{args: [websocket]}]
+    expect:
+      outcomes: [completed]
+      stdout: ['^websocket unsupported$']
+      events:
+        - {category: gap, action: unsupported, where: {detail: 'WebSocket is not simulated'}}
+      absent:
+        - {category: net, action: connect, because: when a connection appears WebSocket is simulated and the docs need updating}

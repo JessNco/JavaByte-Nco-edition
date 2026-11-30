@@ -97,7 +97,7 @@ final class EventStream implements RunListener {
      */
     private synchronized void write(Map<String, Object> record) {
         try {
-            out.write(json.writeValueAsString(record).getBytes(StandardCharsets.UTF_8));
+            out.write(dev.javabyte.report.Text.jsonSafe(json.writeValueAsString(record)).getBytes(StandardCharsets.UTF_8));
             out.write('\n');
             out.flush();
         } catch (IOException e) {

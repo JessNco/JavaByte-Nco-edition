@@ -179,11 +179,12 @@ public final class Report {
 
     /**
      * The report as JSON text, with strings from the sample exactly as they were (the encoder
-     * escapes control characters).
+     * escapes control characters, and half a surrogate pair is written as an escape so that
+     * the text can always be stored as UTF-8).
      */
     public String toJson() {
         try {
-            return ConfigLoader.json().writeValueAsString(toMap());
+            return Text.jsonSafe(ConfigLoader.json().writeValueAsString(toMap()));
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

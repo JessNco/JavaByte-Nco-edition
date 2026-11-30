@@ -33,6 +33,13 @@ public final class KeyStretcher {
         byte[] rest = aes.doFinal(sealed, 32, sealed.length - 32);
         System.out.println("blocks " + start.length + " " + rest.length);
 
+        // The same payload read through a stream, with a JDK reader wrapped around it.
+        aes.init(Cipher.DECRYPT_MODE, aesKey, iv);
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new javax.crypto.CipherInputStream(new java.io.ByteArrayInputStream(sealed), aes), StandardCharsets.US_ASCII))) {
+            System.out.println("stream " + reader.readLine().length());
+        }
+
         Cipher pbe = Cipher.getInstance("PBEWithMD5AndDES");
         pbe.init(Cipher.ENCRYPT_MODE,
                 SecretKeyFactory.getInstance("PBEWithMD5AndDES").generateSecret(new PBEKeySpec("letmein".toCharArray())),

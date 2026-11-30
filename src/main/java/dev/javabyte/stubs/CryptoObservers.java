@@ -1,9 +1,11 @@
 package dev.javabyte.stubs;
 
+import dev.javabyte.env.SimCipherInputStream;
 import dev.javabyte.host.CallContext;
 import dev.javabyte.vm.Values;
 import dev.javabyte.vm.VirtualMachine;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.security.Key;
 import java.security.MessageDigest;
@@ -30,7 +32,8 @@ import javax.crypto.spec.PBEParameterSpec;
  * recorded too, because samples derive their keys with them: a password, salt and iteration
  * count, or the text a key is the hash of, is often the finding that unlocks everything else.
  *
- * <p>Keys, key derivations and final cipher output are always recorded. Hashes, MACs and
+ * <p>Keys, key derivations and final cipher output (including what is read through a
+ * {@code CipherInputStream}) are always recorded. Hashes, MACs and
  * partial cipher output can be produced without end (a hand-written key stretching loop, a
  * large file decrypted in blocks), so they draw on a {@link Budget} that leaves most of the
  * category free for the rest.
@@ -46,6 +49,7 @@ final class CryptoObservers {
         vm.stubs.on("javax/crypto/Cipher", "doFinal", ctx -> recordOutput(ctx, null));
         vm.stubs.on("javax/crypto/Cipher", "update", ctx -> recordOutput(ctx, budget));
         vm.stubs.on("javax/crypto/SecretKeyFactory", "generateSecret", CryptoObservers::recordDerivation);
+        vm.stubs.on("javax/crypto/CipherInputStream", "<init>", CryptoObservers::recordingStream);
 
         Inputs inputs = new Inputs(budget);
         for (String owner : new String[] {"java/security/MessageDigest", "javax/crypto/Mac"}) {
@@ -157,6 +161,23 @@ final class CryptoObservers {
             }
         }
         return result;
+    }
+
+    /**
+     * {@code new CipherInputStream(in, cipher)}: the same stream, which also reports what was
+     * read from it as one {@code cipher-output} event marked {@code stream}. The cipher is
+     * called from inside the JDK's stream, where the observers above see nothing.
+     */
+    private static Object recordingStream(CallContext ctx) {
+        if (ctx.argCount() != 2 || !(ctx.arg(0) instanceof InputStream in) || !(ctx.arg(1) instanceof Cipher cipher)) {
+            return ctx.proceed(); // nothing to read from; the JDK's constructor says what is wrong
+        }
+        VirtualMachine vm = ctx.vm;
+        return new SimCipherInputStream(in, cipher, previewLength(ctx), (start, size) -> {
+            String preview = Values.preview(start, start.length) + (size > start.length ? "...(" + size + " bytes)" : "");
+            vm.events.addOnce("stream:" + size + VirtualMachine.sha256(start), "crypto", "cipher-output",
+                    "algorithm", cipher.getAlgorithm(), "size", size, "preview", preview, "stream", true);
+        });
     }
 
     /** {@code SecretKeyFactory.generateSecret} with a password-based spec, such as PBKDF2. */

@@ -200,6 +200,20 @@ class ModernJdkTest {
                 && String.valueOf(data.get("preview")).endsWith("the end")), "the final block: " + outputs);
     }
 
+    /** What is read through a {@code CipherInputStream} is shown whole, whatever reads it. */
+    @Test
+    void dataDecryptedThroughAStreamIsShown() throws Exception {
+        Report report = runClient(Fixtures.config(Fixtures.jar(temp, Map.of(), KeyStretcher.class)));
+
+        assertTrue(Fixtures.stdout(report).contains("stream 44"), Fixtures.outcomes(report));
+        Map<String, Object> stream = Fixtures.events(report, "crypto", "cipher-output").stream().map(Event::data)
+                .filter(data -> Boolean.TRUE.equals(data.get("stream"))).findFirst().orElseThrow();
+        assertEquals("first block here; second block here; the end", stream.get("preview"));
+        assertEquals(44L, ((Number) stream.get("size")).longValue());
+        assertEquals("AES/CBC/PKCS5Padding", stream.get("algorithm"));
+        assertEquals(List.of(), report.events().byCategory("gap"));
+    }
+
     @Test
     void previewLengthMustBePositive() {
         EmulatorConfig config = new EmulatorConfig();

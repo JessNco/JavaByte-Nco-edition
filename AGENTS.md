@@ -124,9 +124,9 @@ Useful single events:
 - `crypto.cipher-init`: `algorithm`, `mode`, `key` (hex), `iv` (hex). For a password-based
   cipher (`PBEWith...`) the key is the password, and `salt` (hex) and `iterations` are given too.
 - `crypto.cipher-output`: `preview` of the plaintext or ciphertext. Decrypted configs appear here.
-  With `partial: true` it is one block from `Cipher.update`, part of a longer stream. Data
-  decrypted through a `CipherInputStream` is not shown; decrypt it with the key from
-  `cipher-init`.
+  With `partial: true` it is one block from `Cipher.update`, part of a longer stream. With
+  `stream: true` it is everything read through one `CipherInputStream`, recorded when the
+  stream ended or was closed; `size` is the whole length.
 - `crypto.key-derivation`: `algorithm`, `password`, `salt` (hex), `iterations`, `keyLength`, `key`
   (hex). A password-based key, such as PBKDF2, with everything needed to derive it again. When
   the password is not plain text (obfuscators build them from arbitrary values),

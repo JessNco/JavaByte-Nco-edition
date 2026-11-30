@@ -273,7 +273,11 @@ Notable changes, newest first. The report's JSON layout has its own version,
   `Cipher.update`, marked `partial`. A password that is not plain text is also given as hex
   of its characters (`passwordUtf16`), since such a password cannot be written out as text.
 - The text summary lists cipher keys, keys derived from passwords and cipher output; before,
-  they were only in `report.json`.
+  they were only in `report.json`. The desktop app's report has a "Keys it used" list for the
+  same reason.
+- Data read through a `CipherInputStream` is recorded as one `crypto.cipher-output` event
+  marked `stream`, also when a JDK reader is wrapped around the stream. Before, a payload
+  decrypted this way did not appear in the report at all.
 - Hashes, MACs and partial cipher output together get a quarter of
   `limits.maxEventsPerCategory`; `crypto.not-recorded` marks where they stop. A sample that
   stretches its key by hashing thousands of times no longer fills the category before the key

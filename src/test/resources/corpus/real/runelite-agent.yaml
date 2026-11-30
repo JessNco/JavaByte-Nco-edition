@@ -1,8 +1,8 @@
-description: 'A Java agent (Premain-Class, no main) aimed at the RuneLite game client. Its DES and Blowfish string encryption is undone. LIMITATION: it talks to its server with java.net.http.HttpClient, which is not simulated, so the URL is known only from the decrypted strings.'
+description: 'A Java agent (Premain-Class, no main) aimed at the RuneLite game client. Its DES and Blowfish string encryption is undone, and its requests to its server, made with java.net.http.HttpClient, are recorded with the token header it sends.'
 family: RuneLite agent (untagged)
 sha256: e45b0e5875d94045a1982cf15f6343857e24c962face4c48362d13ecce7f20cc
 source: https://bazaar.abuse.ch/sample/e45b0e5875d94045a1982cf15f6343857e24c962face4c48362d13ecce7f20cc/
-techniques: [java-agent, premain-entry-point, skidfuscator, des, blowfish, string-decryption, limitation, http-client]
+techniques: [java-agent, premain-entry-point, skidfuscator, des, blowfish, string-decryption, http-client]
 stages:
   - name: premain
     config:
@@ -17,6 +17,7 @@ stages:
         - {category: string, action: returned, where: {value: '^https://runelite\.is/plugins\.php$'}}
         - {category: string, action: returned, where: {value: '^X-Agent-Token$'}}
         - {category: file, action: check, where: {path: 'AppData\\Local\\RuneLite\\RuneLite\.jar$'}}
-        - {category: policy, action: blocked, where: {member: 'java/net/http/HttpClient'}}
+        - {category: net, action: http, where: {method: GET, url: '^https://runelite\.is/plugins\.php$', requestHeaders: 'X-Agent-Token='}, because: 'the request itself is the finding, with the header that authenticates the agent'}
+        - {category: net, action: http, where: {url: '^https://runelite\.is/plugins_version\.php$'}}
       absent:
-        - {category: net, action: http, because: when this appears HttpClient is simulated and this scenario and the docs need updating}
+        - {category: policy, action: blocked, where: {member: 'java/net/http'}}

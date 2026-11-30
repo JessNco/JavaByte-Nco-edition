@@ -39,7 +39,7 @@ public final class Text {
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
             boolean keep = keepLayout && (c == '\n' || c == '\t');
-            if (!keep && needsEscape(c)) {
+            if (!keep && (needsEscape(c) || loneSurrogate(text, i))) {
                 if (safe == null) {
                     safe = new StringBuilder(text.length() + 16).append(text, 0, i);
                 }
@@ -49,6 +49,44 @@ public final class Text {
             }
         }
         return safe == null ? text : safe.toString();
+    }
+
+    /**
+     * True for half of a surrogate pair with no other half next to it. Java strings may hold
+     * one (obfuscators build strings from arbitrary char values), but it is not a character
+     * and cannot be written as UTF-8: a strict writer fails on it and a lenient one prints
+     * "?". Escaped, it survives and stays visible.
+     */
+    private static boolean loneSurrogate(CharSequence text, int index) {
+        char c = text.charAt(index);
+        if (Character.isHighSurrogate(c)) {
+            return index + 1 >= text.length() || !Character.isLowSurrogate(text.charAt(index + 1));
+        }
+        return Character.isLowSurrogate(c) && (index == 0 || !Character.isHighSurrogate(text.charAt(index - 1)));
+    }
+
+    /**
+     * JSON text with every lone surrogate inside it written as a {@code \}{@code uXXXX} escape.
+     *
+     * <p>A JSON encoder passes such a char through as it is, which gives text that cannot be
+     * stored as UTF-8. The escape is the same value in JSON's own notation, so a reader gets
+     * back exactly the string the sample held. Lone surrogates can only occur inside string
+     * values, where an escape is always allowed.
+     */
+    public static String jsonSafe(String json) {
+        StringBuilder safe = null;
+        for (int i = 0; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (Character.isSurrogate(c) && loneSurrogate(json, i)) {
+                if (safe == null) {
+                    safe = new StringBuilder(json.length() + 16).append(json, 0, i);
+                }
+                safe.append(String.format("\\u%04x", (int) c));
+            } else if (safe != null) {
+                safe.append(c);
+            }
+        }
+        return safe == null ? json : safe.toString();
     }
 
     private static boolean needsEscape(char c) {

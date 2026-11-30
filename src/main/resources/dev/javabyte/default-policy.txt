@@ -305,6 +305,21 @@ java/net/InetSocketAddress#getHostName,getHostString,getPort,getAddress,toString
 java/net/SocketAddress
 java/net/*Exception
 !java/net/URL#openConnection,openStream,getContent,setURLStreamHandlerFactory
+# java.net.http: requests, headers, body publishers and body handlers are data and in-memory
+# streams, so they run for real. Their file variants (BodyPublishers.ofFile, BodyHandlers.ofFile
+# and ofFileDownload, BodySubscribers.ofFile) are stubs that use the virtual disk; were a stub
+# missing, the real ones take a Path and would be refused for that reason.
+# The client itself is never real: newHttpClient and newBuilder are stubs that hand out
+# dev.javabyte.env.SimHttpClient, which the network simulation answers.
+java/net/http/HttpRequest
+java/net/http/HttpRequest$*
+java/net/http/HttpResponse
+java/net/http/HttpResponse$*
+java/net/http/HttpHeaders
+java/net/http/HttpClient$Version
+java/net/http/HttpClient$Redirect
+java/net/http/Http*Exception
+!java/net/http/HttpClient#newHttpClient,newBuilder
 # URL.equals, hashCode and sameFile resolve the host name through real DNS; stubs compare text
 # instead. JDK code (a HashMap, List.contains) calls them without a stub in between, so every URL
 # the guest builds also gets an inert handler, dev.javabyte.env.SimURLStreamHandler.

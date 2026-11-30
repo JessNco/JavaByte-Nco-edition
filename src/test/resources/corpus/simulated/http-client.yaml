@@ -1,0 +1,45 @@
+description: A command-and-control session over java.net.http.HttpClient, with every way of sending and reading a body.
+techniques: [http-c2, http-client, http-rules, async]
+fixture: dev.javabyte.guest.sim.ModernHttp
+stages:
+  - name: session
+    config:
+      network:
+        http:
+          - {url: '/register$', body: 'welcome', headers: {X-Session: s-41}}
+          - {url: '/task$', body: 'exec whoami'}
+          - {url: '/upload$', body: 'stored'}
+          - {url: '/async$', body: 'later'}
+          - {url: '/missing$', status: 404}
+          - {url: '/payload$', body: 'PK-stage-two'}
+          - {url: '/named$', body: 'MZ', headers: {Content-Disposition: 'attachment; filename="update.exe"'}}
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^client ALWAYS true$'
+        - '^register 200 welcome s-41$'
+        - '^task exec whoami$'
+        - '^upload stored$'
+        - '^length 11$'
+        - '^async later$'
+        - '^missing 404$'
+        - '^saved C:\\Users\\Public\\stage2\.jar 12$'
+        - '^named C:\\Users\\Public\\update\.exe$'
+        - '^sent file 200$'
+        - '^no name '
+        - '^tls true$'
+        - '^classes java\.net\.http\.HttpClient java\.net\.http\.HttpClient\$Builder java\.net\.http\.HttpResponse true \(GET http://c2\.modern\.test/missing\) 404$'
+      notPrinted: ['javabyte', 'Sim']
+      events:
+        - {category: net, action: http, where: {method: POST, url: '^http://c2\.modern\.test/register$', requestBodyPreview: '^id=7&user=admin$', requestHeaders: 'modern/1\.0'}, because: the request the sample built must be recorded in full}
+        - {category: net, action: http, where: {method: PUT, url: '/upload$', requestBodyPreview: '^token=abc123$'}, because: a body supplied as a stream is read like any other}
+        - {category: net, action: http, where: {url: '/task$'}, min: 2, max: 2}
+        - {category: net, action: http, where: {url: '/async$'}}
+        - {category: net, action: http, where: {url: '/missing$', responseStatus: '^404$'}}
+        - {category: file, action: write, where: {path: 'stage2\.jar$', preview: '^PK-stage-two$'}, because: a payload downloaded to a file is a dropped file like any other}
+        - {category: file, action: write, where: {path: 'update\.exe$'}, because: the file name the server gives is the one used}
+        - {category: net, action: http, where: {method: POST, url: '/upload$', requestBodyPreview: '^PK-stage-two$'}, because: a file sent as a request body is read from the virtual disk}
+      absent:
+        - {category: policy, action: blocked, where: {member: 'java/net/http'}, because: nothing of java.net.http that this sample uses should be refused}
+      artifacts: ['network/http-request-', 'stage2.jar']
+      maxGaps: 0

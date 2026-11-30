@@ -45,6 +45,7 @@ Everything here also works for a person; it is just written as a procedure.
    | `summary.filesWritten` contains a `.jar` or `.class` | Run JavaByte on the copy under `dropped/` |
    | Events `file.read-missing` | Add the file under `environment.files` |
    | Events `net.http` with `matchedRule: none` | Add a rule under `network.http` to feed a reply |
+   | The sample downloads to a file by the server's name (`BodyHandlers.ofFileDownload`) and fails with "No Content-Disposition header" | Give the rule a `Content-Disposition: attachment; filename="..."` header |
    | Run ended `sleep-budget` in a retry loop | Supply the reply it is waiting for, or raise `limits.maxSleeps` |
    | Event `lifecycle.silent-loop` or outcome `silent-loop` | Look at its `location` and `stack`: usually a wait on something that failed earlier (check the `gap` events before it). If the sample was only computing, raise `limits.maxSilentInstructions` |
    | An environment check stops the sample early | Add a `hooks` entry forcing the check's result |
@@ -54,7 +55,8 @@ Everything here also works for a person; it is just written as a procedure.
    | `thread.stopped` with "would block forever", or outcome `blocked` | That thread was waiting for something no other thread provides, often a network reply; supply it |
    | A value in an event ends in `...(N chars)` or `...(N bytes)` | Raise `trace.previewLength` |
    | Event `crypto.not-recorded` | The sample hashes or decrypts in a long loop and later hashes, MACs and partial cipher output were left out. Keys and final output are still there; raise `limits.maxEventsPerCategory` to see more |
-   | `policy.blocked` for `java/net/http/HttpClient` | That API is not simulated. Look for the URL in `string.returned` events |
+   | `gap.unsupported` naming WebSocket | WebSocket is not simulated. Look for the address in `string.returned` events |
+   | A mod class whose work starts in its constructor (a Forge `@Mod` class) | Use `type: method` with `method: '<init>'`. Parameters you give no value for, whose class is missing, become placeholders |
    | You need to compare two runs | Set `environment.clockStart`; random numbers are already seeded by `environment.randomSeed` |
 
 5. **Stop** when a further run adds nothing new, and summarise.
@@ -124,9 +126,9 @@ Useful single events:
 - `crypto.cipher-init`: `algorithm`, `mode`, `key` (hex), `iv` (hex). For a password-based
   cipher (`PBEWith...`) the key is the password, and `salt` (hex) and `iterations` are given too.
 - `crypto.cipher-output`: `preview` of the plaintext or ciphertext. Decrypted configs appear here.
-  With `partial: true` it is one block from `Cipher.update`, part of a longer stream. Data
-  decrypted through a `CipherInputStream` is not shown; decrypt it with the key from
-  `cipher-init`.
+  With `partial: true` it is one block from `Cipher.update`, part of a longer stream. With
+  `stream: true` it is everything read through one `CipherInputStream`, recorded when the
+  stream ended or was closed; `size` is the whole length.
 - `crypto.key-derivation`: `algorithm`, `password`, `salt` (hex), `iterations`, `keyLength`, `key`
   (hex). A password-based key, such as PBKDF2, with everything needed to derive it again. When
   the password is not plain text (obfuscators build them from arbitrary values),

@@ -148,5 +148,70 @@ pub struct Finish {
 
 /// Reads one line of the stream.
 pub fn parse_line(line: &str) -> Result<StreamRecord, String> {
-    serde_json::from_str(line).map_err(|e| crate::t!("error-unreadable-line", detail = e.to_string()))
+    serde_json::from_str(&readable_json(line)).map_err(|e| crate::t!("error-unreadable-line", detail = e.to_string()))
+}
+
+/// JSON from the tool in a form this program's reader accepts.
+///
+/// A Java string may hold half of a surrogate pair, which is not a character; obfuscators
+/// build such strings. The tool writes one as the JSON escape `\uD800`, which is the exact
+/// value, but a Rust string cannot hold it and the reader refuses the whole document. Each
+/// such escape is given a second backslash here, so it reads as the six characters of the
+/// escape itself: the value stays visible, as the tool's own text output shows it, and the
+/// rest of the report can be read. A complete pair and every other escape are left alone.
+pub fn readable_json(json: &str) -> std::borrow::Cow<'_, str> {
+    /// The code unit of a `\uXXXX` escape starting at `at`, if there is one.
+    fn unit(bytes: &[u8], at: usize) -> Option<u16> {
+        let escape = bytes.get(at..at + 6)?;
+        if &escape[..2] != b"\\u" {
+            return None;
+        }
+        u16::from_str_radix(std::str::from_utf8(&escape[2..]).ok()?, 16).ok()
+    }
+    let bytes = json.as_bytes();
+    let mut fixed: Option<String> = None;
+    let mut copied = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'\\' {
+            at += 1;
+            continue;
+        }
+        match unit(bytes, at) {
+            Some(0xD800..=0xDBFF) if matches!(unit(bytes, at + 6), Some(0xDC00..=0xDFFF)) => at += 12,
+            Some(0xD800..=0xDFFF) => {
+                let text = fixed.get_or_insert_with(String::new);
+                text.push_str(&json[copied..at]);
+                text.push('\\');
+                copied = at;
+                at += 6;
+            }
+            // Any other escape, an escaped backslash among them: two bytes that belong together.
+            _ => at += 2,
+        }
+    }
+    match fixed {
+        Some(mut text) => {
+            text.push_str(&json[copied..]);
+            std::borrow::Cow::Owned(text)
+        }
+        None => std::borrow::Cow::Borrowed(json),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Half a surrogate pair, as the tool escapes it, must not make a report unreadable.
+    #[test]
+    fn half_a_surrogate_pair_is_read_as_its_escape() {
+        let line = r#"{"type":"event","seq":0,"category":"string","action":"returned","data":{"value":"a\ud800b \udc00 \ud83d\ude00 c:\\users \\ud800"}}"#;
+        let StreamRecord::Event(event) = parse_line(line).unwrap() else { panic!("an event") };
+        // The two halves on their own are shown as text, the complete pair is the character,
+        // and a backslash the sample wrote before "ud800" is still that backslash.
+        assert_eq!(event.data["value"], "a\\ud800b \\udc00 \u{1F600} c:\\users \\ud800");
+        let plain = r#"{"k":"v\n"}"#;
+        assert!(matches!(readable_json(plain), std::borrow::Cow::Borrowed(_)), "nothing is copied when nothing is wrong");
+    }
 }

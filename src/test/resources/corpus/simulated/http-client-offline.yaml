@@ -1,0 +1,12 @@
+description: With the network set to offline an HttpClient request fails the way it would on an unplugged machine.
+techniques: [offline-network, http-client]
+fixture: dev.javabyte.guest.sim.ModernHttp
+stages:
+  - name: session
+    config:
+      network: {mode: offline}
+    expect:
+      outcomes: [uncaught-exception]
+      stdout: ['^client ALWAYS true$']
+      notPrinted: ['^register']
+      events: [{category: net, action: http, where: {url: '/register$', result: 'connection refused'}}]

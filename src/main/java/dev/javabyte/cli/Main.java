@@ -123,7 +123,8 @@ public final class Main {
      * chose. The bytes pass through {@code System.out} unchanged.
      */
     static void printJson(String json) {
-        byte[] bytes = (json + System.lineSeparator()).getBytes(StandardCharsets.UTF_8);
+        // Half a surrogate pair (in a class name, say) has no UTF-8 form; as an escape it survives.
+        byte[] bytes = (dev.javabyte.report.Text.jsonSafe(json) + System.lineSeparator()).getBytes(StandardCharsets.UTF_8);
         System.out.write(bytes, 0, bytes.length);
         System.out.flush();
     }

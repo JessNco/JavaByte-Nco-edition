@@ -55,6 +55,18 @@ class SafetyTest {
     }
 
     @Test
+    void recordingCipherStreamOverridesEveryStreamMethod() {
+        assertEquals(List.of(), notOverridden(javax.crypto.CipherInputStream.class, dev.javabyte.env.SimCipherInputStream.class),
+                "a read the recording stream does not see would leave decrypted data out of the report");
+    }
+
+    @Test
+    void simulatedHttpClientOverridesEveryClientMethod() {
+        assertEquals(List.of(), notOverridden(java.net.http.HttpClient.class, dev.javabyte.env.SimHttpClient.class),
+                "an inherited HttpClient method is JDK code the simulation has no say over");
+    }
+
+    @Test
     void simulatedTlsSocketOverridesEverySocketMethod() {
         assertEquals(List.of(), notOverridden(java.net.Socket.class, dev.javabyte.env.SimSslSocket.class),
                 "an inherited Socket method could open a real connection");

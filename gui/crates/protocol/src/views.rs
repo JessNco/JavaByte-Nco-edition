@@ -476,6 +476,7 @@ pub fn report_view(report: &Report, sample_name: &str, output_dir: &str) -> Repo
         section("classes", text(&s.classes_defined)),
         section("native", text(&s.native_libraries)),
         section("decoded", events_of("string", "returned", "value")),
+        section("keys", key_lines(report)),
         section("crypto", events_of("crypto", "cipher-output", "preview")),
         section("blocked", text(&s.blocked_calls)),
     ];
@@ -506,6 +507,37 @@ pub fn report_view(report: &Report, sample_name: &str, output_dir: &str) -> Repo
         config_text: None,
         artifact_count: report.artifacts.len(),
     }
+}
+
+/// The fields of a key event after its algorithm, in the order they are shown.
+const KEY_FIELDS: [&str; 8] = ["mode", "password", "passwordUtf16", "salt", "iterations", "keyLength", "key", "iv"];
+
+/// One line per cipher key and per key derived from a password: the algorithm, then each
+/// field the event has, as `name=value`. This is what an analyst needs to decrypt the
+/// sample's data again, so it is on the report's first screen and not only among the events.
+fn key_lines(report: &Report) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    report
+        .events
+        .iter()
+        .filter(|e| e.category == "crypto" && matches!(e.action.as_str(), "cipher-init" | "key-derivation"))
+        .map(|e| {
+            let text = |name: &str| match e.data.get(name) {
+                None | Some(serde_json::Value::Null) => None,
+                Some(serde_json::Value::String(text)) => Some(text.clone()),
+                Some(other) => Some(other.to_string()),
+            };
+            let mut line = text("algorithm").unwrap_or_default();
+            for name in KEY_FIELDS {
+                if let Some(value) = text(name) {
+                    line.push_str(&format!("  {name}={value}"));
+                }
+            }
+            line
+        })
+        .filter(|line| seen.insert(line.clone()))
+        .take(SECTION_LIMIT)
+        .collect()
 }
 
 /// An indicator list with its title and explanation from the resources.
@@ -758,6 +790,36 @@ mod tests {
         assert_eq!(EntryChoice::MainOf { class: "a'b".into() }.entry_points(), json!([{"type": "main", "class": "a'b"}]));
         assert_eq!(EntryChoice::Agent { class: "a.B".into() }.entry_points()[0]["method"], "premain");
         assert_eq!(EntryChoice::ClinitSweep.entry_points(), json!([{"type": "clinit-sweep"}]));
+    }
+
+    #[test]
+    fn keys_are_on_the_reports_first_screen() {
+        let report: Report = serde_json::from_value(serde_json::json!({
+            "schemaVersion": 1, "tool": {"name": "javabyte", "version": "x"},
+            "sample": {"path": "x", "sha256": "0", "size": 1, "classCount": 1},
+            "runs": [], "summary": {"instructions": 1, "gaps": 0},
+            "events": [
+                {"seq": 0, "category": "crypto", "action": "cipher-init",
+                 "data": {"algorithm": "AES/CBC/PKCS5Padding", "mode": "decrypt", "key": "00ff", "iv": null}},
+                {"seq": 1, "category": "crypto", "action": "cipher-init",
+                 "data": {"algorithm": "AES/CBC/PKCS5Padding", "mode": "decrypt", "key": "00ff", "iv": null}},
+                {"seq": 2, "category": "crypto", "action": "key-derivation",
+                 "data": {"algorithm": "PBKDF2WithHmacSHA1", "password": "hunter2", "salt": "0a", "iterations": 1000,
+                          "keyLength": 256, "key": "abcd"}},
+                {"seq": 3, "category": "crypto", "action": "digest", "data": {"algorithm": "MD5", "output": "00"}}
+            ]
+        }))
+        .unwrap();
+        let view = report_view(&report, "x.jar", "out");
+        let keys = view.sections.iter().find(|section| section.id == "keys").expect("a keys section");
+        assert_eq!(
+            keys.items,
+            vec![
+                "AES/CBC/PKCS5Padding  mode=decrypt  key=00ff",
+                "PBKDF2WithHmacSHA1  password=hunter2  salt=0a  iterations=1000  keyLength=256  key=abcd",
+            ],
+            "repeats once, missing fields left out, hashes not listed"
+        );
     }
 
     #[test]

@@ -56,7 +56,13 @@ and lists every problem at once.
 - `main` runs `public static void main(String[])`.
 - `method` runs any method; `class` and `method` are required. An instance method is called on
   an object made with the no-argument constructor. Arguments are converted by parameter type; a
-  `byte[]` parameter takes base64 and a `String[]` parameter takes a list.
+  `byte[]` parameter takes base64 and a `String[]` parameter takes a list. A parameter with no
+  value is zero or null, unless its class is found nowhere (not in the sample, the `classpath`
+  or the JDK): then it is a placeholder that records calls made on it, which stands for an
+  object a missing framework would have passed in.
+- `method` with `method: '<init>'` runs a constructor: the object is built with the arguments
+  given and nothing else is called. Use it for a class whose work starts in its constructor,
+  such as a Forge mod class. Set `descriptor` when the class has more than one constructor.
 - `clinit-sweep` runs every class's static initialiser, each isolated from the others. Most
   string-encrypting obfuscators decrypt their tables there, so this harvests strings without
   running program logic.

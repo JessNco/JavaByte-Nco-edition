@@ -169,6 +169,10 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- CI's Maven cache went stale without anyone noticing: two plugins the build runs had no
+  version in `pom.xml`, so they followed the CI image's Maven while the cache key followed
+  `pom.xml`, and every job downloaded them from Maven Central (which at times answered 429 and
+  failed the job). Both are pinned now, and each workflow has a cache of its own.
 - `--json` output is UTF-8 on every system. It was printed in the platform's charset, so where
   no locale is set (as under `scripts/run-isolated.sh`) every non-ASCII character of a report
   on standard output became `?`. `report.json` in the output folder was not affected.

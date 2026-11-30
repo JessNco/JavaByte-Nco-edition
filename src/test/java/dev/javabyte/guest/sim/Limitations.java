@@ -6,10 +6,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.util.jar.JarInputStream;
 
 /**
@@ -23,14 +20,14 @@ public final class Limitations {
 
     public static void main(String[] args) throws Exception {
         switch (args[0]) {
-            case "http-client": {
-                HttpClient client = HttpClient.newHttpClient();
-                HttpResponse<String> response = client.send(
-                        HttpRequest.newBuilder(URI.create("http://modern.limit.test/gate")).build(),
-                        HttpResponse.BodyHandlers.ofString());
-                System.out.println("status " + response);
+            case "websocket":
+                try {
+                    HttpClient.newHttpClient().newWebSocketBuilder();
+                    System.out.println("websocket builder");
+                } catch (UnsupportedOperationException e) {
+                    System.out.println("websocket unsupported");
+                }
                 break;
-            }
             case "server-socket":
                 try (ServerSocket server = new ServerSocket(4444)) {
                     Socket client = server.accept();

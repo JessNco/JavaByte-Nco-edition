@@ -1,0 +1,10 @@
+description: A decoded string holds half of a surrogate pair, which cannot be written as UTF-8. The trace and the report must still be written, and the value must survive.
+techniques: [report-encoding, string-decryption]
+fixture: dev.javabyte.guest.sim.OddStrings
+stages:
+  - name: run
+    expect:
+      outcomes: [completed]
+      stdout: ['^length 11$']
+      events:
+        - {category: string, action: returned, where: {value: '^half .{1} pair$'}, because: the report keeps the exact string even though it is not valid Unicode}

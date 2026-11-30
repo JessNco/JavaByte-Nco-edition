@@ -112,9 +112,10 @@ that class is a phantom and the run carries one gap.
 The jar has a `Premain-Class` and no main method, so the entry point is set to `premain` with
 a null `Instrumentation`. Its strings are encrypted with DES and Blowfish under per-string
 keys; all were decrypted, giving the server URLs, a header name and token, and the files it
-looks for in the game client's directory. **Limitation shown:** it talks to its server with
-`java.net.http.HttpClient`, which is not simulated. The calls are reported as blocked and no
-request is recorded, so the URL is known only from the decrypted strings.
+looks for in the game client's directory. It talks to its server with
+`java.net.http.HttpClient`. Both requests are recorded, to `plugins.php` and
+`plugins_version.php`, each with the `X-Agent-Token` header and its value. (Before the client
+was simulated these calls were blocked and the URL was known only from the decrypted strings.)
 
 ### Fabric mod with an in-memory loader (tagged funrat, Skidfuscator)
 

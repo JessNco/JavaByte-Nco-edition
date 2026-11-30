@@ -258,6 +258,19 @@ Notable changes, newest first. The report's JSON layout has its own version,
   are brought up to date.
 
 ### Added
+- `java.net.http.HttpClient` is simulated. `newHttpClient()` and `newBuilder()` give a client
+  answered by the same `network.http` rules as `HttpURLConnection`, and each request is a
+  `net.http` event with its method, URL, headers and body. Requests, body publishers and body
+  handlers are the JDK's own (text, bytes, streams, a handler written by the sample); their
+  file variants stay refused. `sendAsync` answers at once. WebSocket is not simulated and is
+  reported as `gap.unsupported`. Samples that moved from `HttpURLConnection` to this client
+  showed no requests at all before; the RuneLite agent in the corpus now shows both of its
+  requests with the token header it sends.
+- A constructor can be an entry point: `type: method` with `method: '<init>'`. A Forge mod
+  class does its work in a constructor the framework calls, so there was no method to name.
+  An entry-point parameter with no value whose class is missing from the sample, the
+  classpath and the JDK is now a placeholder that records calls, where it used to be null and
+  ended the run at the first use.
 - Java 21 thread builders: `Thread.ofVirtual()`, `Thread.ofPlatform()` (`name`, `start`,
   `unstarted`, `factory` and the settings) and `Thread.startVirtualThread`. Their threads run on
   the scheduler like any other; `thread.start` says whether a thread is `virtual`. Samples built
@@ -378,6 +391,12 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - The tool version comes from `pom.xml` only.
 
 ### Fixed
+- A run no longer fails at the end, with no report, when an event holds half of a surrogate
+  pair (a string an obfuscator built from arbitrary char values). The trace was written by a
+  strict UTF-8 writer, which refused it. In the trace and the text summary such a char is now
+  shown as a `\uXXXX` escape like other characters that cannot be shown, and in `report.json`
+  and the event stream it is written as the JSON escape, so a reader gets back the exact
+  string. Found on a SilentNet sample.
 - Desktop app: "Reset to default", "Move up", "Move down" and "Choose…" are now named starting
   with their visible words, so voice control can press them (WCAG 2.5.3). The Tools tables can
   be scrolled by keyboard at large text sizes.

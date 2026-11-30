@@ -214,9 +214,10 @@ are in [docs/SELFTEST.md](docs/SELFTEST.md); the expectations are executable, se
 - **No GUI.** AWT and Swing are blocked; calls are reported.
 - **Deserialization is filtered** to value types and cryptographic keys.
 - **Nested archives** (a jar inside a jar) are not mounted automatically.
-- **Some network APIs are not simulated.** `java.net.http.HttpClient`, UDP and accepting
-  connections on a listening socket are blocked and reported. `HttpURLConnection` and client
-  sockets, with or without TLS, are simulated.
+- **Some network APIs are not simulated.** UDP, WebSocket and accepting connections on a
+  listening socket are blocked and reported. `HttpURLConnection`, `java.net.http.HttpClient`
+  and client sockets, with or without TLS, are simulated. An `HttpClient` exchange happens at
+  once, so `sendAsync` returns a future that is already complete.
 - **Invalid bytecode is detected late.** There is no verifier pass; code a JVM would refuse
   to load fails when it runs, as a `VerifyError` with a `gap.invalid-bytecode` event.
 - **It is tested, not proven.** A test attempts about a hundred escapes and checks the real

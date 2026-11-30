@@ -1,0 +1,236 @@
+package dev.javabyte.env;
+
+import dev.javabyte.host.StandIn;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.Authenticator;
+import java.net.CookieHandler;
+import java.net.ProxySelector;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Flow;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSession;
+
+/**
+ * A {@code java.net.http.HttpClient} answered by the {@link NetworkSimulator}.
+ *
+ * <p>The real client starts a selector thread and opens sockets, so it is never created. This
+ * one is handed out instead by the stubs for {@code HttpClient.newHttpClient()} and
+ * {@code newBuilder()}. Requests, body publishers and body handlers stay the JDK's own objects:
+ * they are data and in-memory streams. Only the exchange itself is replaced.
+ *
+ * <p>An exchange happens at once, on the calling thread, so {@code sendAsync} returns a future
+ * that is already complete. HTTP/2 push and WebSocket are not simulated.
+ */
+public final class SimHttpClient extends HttpClient {
+
+    /** Largest request body read from a publisher; one that supplies more is cut there. */
+    private static final int MAX_REQUEST_BODY = 64 * 1024 * 1024;
+
+    private final NetworkSimulator network;
+    private final Builder settings;
+
+    /** A client with the default settings, as {@code HttpClient.newHttpClient()} gives. */
+    public SimHttpClient(NetworkSimulator network) {
+        this(network, new Builder(network));
+    }
+
+    private SimHttpClient(NetworkSimulator network, Builder settings) {
+        this.network = network;
+        this.settings = settings;
+    }
+
+    @Override public Optional<CookieHandler> cookieHandler() { return Optional.ofNullable(settings.cookieHandler); }
+    @Override public Optional<Duration> connectTimeout() { return Optional.ofNullable(settings.connectTimeout); }
+    @Override public Redirect followRedirects() { return settings.redirect; }
+    @Override public Optional<ProxySelector> proxy() { return Optional.ofNullable(settings.proxy); }
+    @Override public SSLContext sslContext() { return settings.sslContext; }
+    @Override public SSLParameters sslParameters() { return settings.sslParameters == null ? new SSLParameters() : settings.sslParameters; }
+    @Override public Optional<Authenticator> authenticator() { return Optional.ofNullable(settings.authenticator); }
+    @Override public Version version() { return settings.version; }
+    @Override public Optional<Executor> executor() { return Optional.ofNullable(settings.executor); }
+
+    @Override
+    public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> handler) throws IOException {
+        Map<String, String> requestHeaders = new LinkedHashMap<>();
+        request.headers().map().forEach((name, values) -> requestHeaders.put(name, String.join(", ", values)));
+        NetworkSimulator.HttpResponse answer = network.http(request.method(), request.uri().toString(), requestHeaders, body(request));
+
+        Map<String, List<String>> fields = new LinkedHashMap<>();
+        answer.headers().forEach((name, value) -> fields.put(name, List.of(value)));
+        HttpHeaders headers = HttpHeaders.of(fields, (name, value) -> true);
+        return new Response<>(request, answer.status(), headers, read(handler, answer.status(), headers, answer.body()));
+    }
+
+    @Override
+    public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<T> handler) {
+        try {
+            return CompletableFuture.completedFuture(send(request, handler));
+        } catch (IOException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    @Override
+    public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<T> handler,
+            HttpResponse.PushPromiseHandler<T> pushPromiseHandler) {
+        return sendAsync(request, handler); // the simulated server never pushes
+    }
+
+    @Override
+    public java.net.http.WebSocket.Builder newWebSocketBuilder() {
+        throw new UnsupportedOperationException("WebSocket is not simulated");
+    }
+
+    // Lifecycle methods that HttpClient gained in Java 21. Declared without @Override so that
+    // this class also compiles against Java 17, where they are simply extra methods.
+    public void close() { }
+    public void shutdown() { }
+    public void shutdownNow() { }
+    public boolean isTerminated() { return false; }
+    public boolean awaitTermination(Duration duration) { return true; }
+
+    /**
+     * The bytes a request would send. The JDK's publishers (of a string, a byte array, an input
+     * stream) hand everything over inside {@code request}, on this thread. A publisher that
+     * delivers later, from a thread of its own, contributes only what had arrived by then.
+     */
+    private static byte[] body(HttpRequest request) {
+        Optional<HttpRequest.BodyPublisher> publisher = request.bodyPublisher();
+        if (publisher.isEmpty()) {
+            return new byte[0];
+        }
+        ByteArrayOutputStream collected = new ByteArrayOutputStream();
+        publisher.get().subscribe(new Flow.Subscriber<>() {
+            private Flow.Subscription subscription;
+
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                this.subscription = subscription;
+                subscription.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(ByteBuffer part) {
+                int room = MAX_REQUEST_BODY - collected.size();
+                byte[] bytes = new byte[Math.min(part.remaining(), Math.max(room, 0))];
+                part.get(bytes);
+                collected.write(bytes, 0, bytes.length);
+                if (room <= bytes.length) {
+                    subscription.cancel(); // an endless stream must not exhaust memory
+                }
+            }
+
+            @Override public void onError(Throwable failure) { }
+            @Override public void onComplete() { }
+        });
+        return collected.toByteArray();
+    }
+
+    /** Feeds the simulated response body through the handler the sample chose and returns its result. */
+    private static <T> T read(HttpResponse.BodyHandler<T> handler, int status, HttpHeaders headers, byte[] body) throws IOException {
+        HttpResponse.BodySubscriber<T> subscriber = handler.apply(new Info(status, headers));
+        subscriber.onSubscribe(new Flow.Subscription() {
+            @Override public void request(long count) { }
+            @Override public void cancel() { }
+        });
+        if (body.length > 0) {
+            subscriber.onNext(List.of(ByteBuffer.wrap(body)));
+        }
+        subscriber.onComplete();
+        CompletableFuture<T> result = subscriber.getBody().toCompletableFuture();
+        if (!result.isDone()) {
+            // The subscriber finishes its body on some other thread, which never runs here.
+            // Waiting would block the run for ever.
+            throw new UnsupportedOperationException("a response body handler that completes asynchronously is not simulated");
+        }
+        try {
+            return result.join();
+        } catch (CompletionException e) {
+            throw new IOException(e.getCause() == null ? e : e.getCause());
+        }
+    }
+
+    // The helper objects below implement JDK interfaces and have no JDK superclass. Each names
+    // the interface it stands for, so that a sample asking for its class is told that and not
+    // the name of an emulator class.
+
+    private record Info(int statusCode, HttpHeaders headers) implements HttpResponse.ResponseInfo, StandIn {
+        @Override public Version version() { return Version.HTTP_1_1; }
+        @Override public String standsFor() { return "java/net/http/HttpResponse$ResponseInfo"; }
+    }
+
+    /** The simulated response. HTTP/1.1, no redirect chain and no TLS session, since no connection existed. */
+    public static final class Response<T> implements HttpResponse<T>, StandIn {
+        private final HttpRequest request;
+        private final int status;
+        private final HttpHeaders headers;
+        private final T body;
+
+        Response(HttpRequest request, int status, HttpHeaders headers, T body) {
+            this.request = request;
+            this.status = status;
+            this.headers = headers;
+            this.body = body;
+        }
+
+        @Override public int statusCode() { return status; }
+        @Override public HttpRequest request() { return request; }
+        @Override public Optional<HttpResponse<T>> previousResponse() { return Optional.empty(); }
+        @Override public HttpHeaders headers() { return headers; }
+        @Override public T body() { return body; }
+        @Override public Optional<SSLSession> sslSession() { return Optional.empty(); }
+        @Override public URI uri() { return request.uri(); }
+        @Override public Version version() { return Version.HTTP_1_1; }
+        @Override public String toString() { return '(' + request.method() + ' ' + request.uri() + ") " + status; }
+        @Override public String standsFor() { return "java/net/http/HttpResponse"; }
+    }
+
+    /** Collects the settings a sample gives {@code HttpClient.newBuilder()}. They are kept so the client can report them back; none changes the simulation. */
+    public static final class Builder implements HttpClient.Builder, StandIn {
+        private final NetworkSimulator network;
+        private CookieHandler cookieHandler;
+        private Duration connectTimeout;
+        private Redirect redirect = Redirect.NEVER;
+        private ProxySelector proxy;
+        private SSLContext sslContext;
+        private SSLParameters sslParameters;
+        private Authenticator authenticator;
+        private Version version = Version.HTTP_2;
+        private Executor executor;
+
+        /** An empty set of settings for a client answered by {@code network}. */
+        public Builder(NetworkSimulator network) {
+            this.network = network;
+        }
+
+        @Override public Builder cookieHandler(CookieHandler handler) { this.cookieHandler = handler; return this; }
+        @Override public Builder connectTimeout(Duration duration) { this.connectTimeout = duration; return this; }
+        @Override public Builder sslContext(SSLContext context) { this.sslContext = context; return this; }
+        @Override public Builder sslParameters(SSLParameters parameters) { this.sslParameters = parameters; return this; }
+        @Override public Builder executor(Executor executor) { this.executor = executor; return this; }
+        @Override public Builder followRedirects(Redirect policy) { this.redirect = policy; return this; }
+        @Override public Builder version(Version version) { this.version = version; return this; }
+        @Override public Builder priority(int priority) { return this; }
+        @Override public Builder proxy(ProxySelector selector) { this.proxy = selector; return this; }
+        @Override public Builder authenticator(Authenticator authenticator) { this.authenticator = authenticator; return this; }
+        // Added to the interface in Java 20; no @Override so that this compiles against Java 17.
+        public Builder localAddress(java.net.InetAddress address) { return this; }
+        @Override public HttpClient build() { return new SimHttpClient(network, this); }
+        @Override public String standsFor() { return "java/net/http/HttpClient$Builder"; }
+    }
+}

@@ -72,6 +72,20 @@
       </resource>
     </resources>
     <plugins>
+      <!-- Every plugin the build runs has its version here. One left out takes the default of
+           whichever Maven runs the build, which changes with the CI image while this file, and
+           so the key of CI's dependency cache, does not: the cache then holds the old plugin
+           for ever and every job downloads the new one. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-resources-plugin</artifactId>
+        <version>3.3.1</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <version>3.4.1</version>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-compiler-plugin</artifactId>

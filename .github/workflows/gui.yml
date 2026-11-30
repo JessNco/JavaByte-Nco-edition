@@ -44,6 +44,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          # Keyed by this workflow as well as the build file: the first job to finish saves the
+          # cache and it is never updated, so workflows that run different Maven goals must not
+          # share one, or the others download what it lacks on every run.
+          cache-dependency-path: |
+            pom.xml
+            .github/workflows/gui.yml
       - name: Build the command-line tool
         working-directory: .
         run: mvn --batch-mode --no-transfer-progress -q package -DskipTests
@@ -143,6 +149,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          # Keyed by this workflow as well as the build file: the first job to finish saves the
+          # cache and it is never updated, so workflows that run different Maven goals must not
+          # share one, or the others download what it lacks on every run.
+          cache-dependency-path: |
+            pom.xml
+            .github/workflows/gui.yml
       - name: Build the command-line tool
         working-directory: .
         run: mvn --batch-mode --no-transfer-progress -q package -DskipTests

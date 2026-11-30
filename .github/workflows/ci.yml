@@ -25,6 +25,12 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java }}
           cache: maven
+          # Keyed by this workflow as well as the build file: the first job to finish saves the
+          # cache and it is never updated, so workflows that run different Maven goals must not
+          # share one, or the others download what it lacks on every run.
+          cache-dependency-path: |
+            pom.xml
+            .github/workflows/ci.yml
       # Actions are used by commit, never by a tag or branch that could later point elsewhere.
       - name: Every action is pinned to a commit
         if: matrix.java == '21'
@@ -63,6 +69,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          # Keyed by this workflow as well as the build file: the first job to finish saves the
+          # cache and it is never updated, so workflows that run different Maven goals must not
+          # share one, or the others download what it lacks on every run.
+          cache-dependency-path: |
+            pom.xml
+            .github/workflows/ci.yml
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'

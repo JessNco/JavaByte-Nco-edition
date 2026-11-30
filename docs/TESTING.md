@@ -144,7 +144,7 @@ wrong.
 | `timing-threads` | Thread checks see a real Java 8 JVM: main has id 1, and the thread list holds the JVM's system threads but no debugger thread |
 | `timing-parallel` | Parallel APIs beyond `parallelStream` give the right answer without any real thread |
 | `http-rat`, `http-rat-offline`, `http-rat-idle` | Command loop over HTTP driven by rules; no network; no commands |
-| `http-client`, `http-client-offline` | The same over `java.net.http.HttpClient`: text, byte and stream bodies each way, a handler of the sample's own, `sendAsync`, an error status; no network |
+| `http-client`, `http-client-offline` | The same over `java.net.http.HttpClient`: text, byte, stream and file bodies each way (a download saved to the virtual disk), a handler of the sample's own, `sendAsync`, an error status; no network |
 | `constructor-entry` | A constructor as the entry point, as for a Forge mod class; the framework object it is passed is a placeholder |
 | `odd-strings` | A decoded string holding half a surrogate pair; the trace and report are still written and keep the value |
 | `socket-rat`, `socket-rat-tls`, `socket-rat-reconnect` | Binary protocol over a socket; TLS; reconnect loop |

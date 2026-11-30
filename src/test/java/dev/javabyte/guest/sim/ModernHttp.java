@@ -65,6 +65,25 @@ public final class ModernHttp {
                 HttpRequest.newBuilder(URI.create(SERVER + "/missing")).build(), HttpResponse.BodyHandlers.discarding());
         System.out.println("missing " + missing.statusCode());
 
+        // A payload saved straight to a file, the way a dropper does it; then by the name the
+        // server gives; then the saved file sent back as a request body.
+        java.nio.file.Path saved = client.send(HttpRequest.newBuilder(URI.create(SERVER + "/payload")).build(),
+                HttpResponse.BodyHandlers.ofFile(java.nio.file.Path.of("C:\\Users\\Public\\stage2.jar"))).body();
+        System.out.println("saved " + saved + " " + java.nio.file.Files.size(saved));
+        java.nio.file.Path named = client.send(HttpRequest.newBuilder(URI.create(SERVER + "/named")).build(),
+                HttpResponse.BodyHandlers.ofFileDownload(java.nio.file.Path.of("C:\\Users\\Public"))).body();
+        System.out.println("named " + named);
+        HttpResponse<String> echoed = client.send(HttpRequest.newBuilder(URI.create(SERVER + "/upload"))
+                .POST(HttpRequest.BodyPublishers.ofFile(saved)).build(), HttpResponse.BodyHandlers.ofString());
+        System.out.println("sent file " + echoed.statusCode());
+        try {
+            client.send(HttpRequest.newBuilder(URI.create(SERVER + "/unnamed")).build(),
+                    HttpResponse.BodyHandlers.ofFileDownload(java.nio.file.Path.of("C:\\Users\\Public")));
+        } catch (java.io.IOException | RuntimeException noName) {
+            System.out.println("no name " + noName.getClass().getSimpleName());
+        }
+        System.out.println("tls " + (client.sslContext() != null));
+
         // What a sample sees if it asks what these objects are.
         System.out.println("classes " + client.getClass().getName() + " " + HttpClient.newBuilder().getClass().getName()
                 + " " + missing.getClass().getName() + " " + (missing instanceof HttpResponse) + " " + missing);

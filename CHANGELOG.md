@@ -261,8 +261,11 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `java.net.http.HttpClient` is simulated. `newHttpClient()` and `newBuilder()` give a client
   answered by the same `network.http` rules as `HttpURLConnection`, and each request is a
   `net.http` event with its method, URL, headers and body. Requests, body publishers and body
-  handlers are the JDK's own (text, bytes, streams, a handler written by the sample); their
-  file variants stay refused. `sendAsync` answers at once. WebSocket is not simulated and is
+  handlers are the JDK's own (text, bytes, streams, a handler written by the sample). Their
+  file variants use the virtual disk: `BodyHandlers.ofFile` and `ofFileDownload` save the
+  response as a `file.write` event with its bytes under `dropped/`, which is how a dropper
+  using this client saves its payload, and `BodyPublishers.ofFile` sends a virtual file.
+  `sendAsync` answers at once. WebSocket is not simulated and is
   reported as `gap.unsupported`. Samples that moved from `HttpURLConnection` to this client
   showed no requests at all before; the RuneLite agent in the corpus now shows both of its
   requests with the token header it sends.
@@ -397,6 +400,9 @@ Notable changes, newest first. The report's JSON layout has its own version,
   shown as a `\uXXXX` escape like other characters that cannot be shown, and in `report.json`
   and the event stream it is written as the JSON escape, so a reader gets back the exact
   string. Found on a SilentNet sample.
+  The desktop app reads such an escape as the text of the escape itself: its JSON reader
+  refuses half a pair outright, so without this the app could not open that report at all.
+  `inspect --json` and the other `--json` outputs escape it the same way.
 - Desktop app: "Reset to default", "Move up", "Move down" and "Choose…" are now named starting
   with their visible words, so voice control can press them (WCAG 2.5.3). The Tools tables can
   be scrolled by keyboard at large text sizes.

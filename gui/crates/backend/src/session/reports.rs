@@ -194,7 +194,7 @@ pub(super) fn open_report(output: &Path, sample_name: &str) -> Result<OpenReport
 /// A run folder's report, and its text.
 pub(super) fn read_report(folder: &Path) -> Result<(Report, String), String> {
     let text = read_plain_text(&folder.join("report.json"), REPORT_LIMIT).map_err(|e| t!("error-report-unreadable", detail = e.to_string()))?;
-    let report: Report = serde_json::from_str(&text).map_err(|e| t!("error-not-a-report", detail = e.to_string()))?;
+    let report: Report = serde_json::from_str(&javabyte_gui_protocol::stream::readable_json(&text)).map_err(|e| t!("error-not-a-report", detail = e.to_string()))?;
     Ok((report, text))
 }
 

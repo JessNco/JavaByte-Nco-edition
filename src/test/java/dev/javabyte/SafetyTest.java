@@ -61,6 +61,12 @@ class SafetyTest {
     }
 
     @Test
+    void simulatedHttpClientOverridesEveryClientMethod() {
+        assertEquals(List.of(), notOverridden(java.net.http.HttpClient.class, dev.javabyte.env.SimHttpClient.class),
+                "an inherited HttpClient method is JDK code the simulation has no say over");
+    }
+
+    @Test
     void simulatedTlsSocketOverridesEverySocketMethod() {
         assertEquals(List.of(), notOverridden(java.net.Socket.class, dev.javabyte.env.SimSslSocket.class),
                 "an inherited Socket method could open a real connection");

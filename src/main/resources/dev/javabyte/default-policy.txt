@@ -307,7 +307,8 @@ java/net/*Exception
 !java/net/URL#openConnection,openStream,getContent,setURLStreamHandlerFactory
 # java.net.http: requests, headers, body publishers and body handlers are data and in-memory
 # streams, so they run for real. Their file variants (BodyPublishers.ofFile, BodyHandlers.ofFile
-# and ofFileDownload, BodySubscribers.ofFile) take a Path and are refused for that reason.
+# and ofFileDownload, BodySubscribers.ofFile) are stubs that use the virtual disk; were a stub
+# missing, the real ones take a Path and would be refused for that reason.
 # The client itself is never real: newHttpClient and newBuilder are stubs that hand out
 # dev.javabyte.env.SimHttpClient, which the network simulation answers.
 java/net/http/HttpRequest

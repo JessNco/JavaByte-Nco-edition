@@ -264,7 +264,8 @@ impl Launcher {
     /// Runs a short command that prints one JSON document, and reads it.
     fn json_command<T: serde::de::DeserializeOwned>(&self, args: &[&std::ffi::OsStr], accept: &[i32]) -> Result<T, String> {
         let output = self.text_command(args, accept)?;
-        serde_json::from_str(&output).map_err(|e| javabyte_gui_protocol::t!("error-tool-output", detail = e.to_string()))
+        serde_json::from_str(&javabyte_gui_protocol::stream::readable_json(&output))
+            .map_err(|e| javabyte_gui_protocol::t!("error-tool-output", detail = e.to_string()))
     }
 
     /// Runs a short command and returns what it printed.

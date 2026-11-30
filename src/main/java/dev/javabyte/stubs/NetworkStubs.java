@@ -47,6 +47,17 @@ final class NetworkStubs {
         // The real client owns a selector thread and sockets; the simulated one has neither.
         stubs.on("java/net/http/HttpClient", "newHttpClient", ctx -> new dev.javabyte.env.SimHttpClient(network));
         stubs.on("java/net/http/HttpClient", "newBuilder", ctx -> new dev.javabyte.env.SimHttpClient.Builder(network));
+        // Bodies kept in files: the JDK's would use the real disk; these use the virtual one,
+        // so a payload downloaded to a file is a file.write event with its bytes saved.
+        dev.javabyte.env.VirtualFileSystem files = vm.env.files;
+        stubs.on("java/net/http/HttpRequest$BodyPublishers", "ofFile",
+                ctx -> dev.javabyte.env.SimHttpClient.fileBody(files, (java.nio.file.Path) ctx.arg(0)));
+        stubs.on("java/net/http/HttpResponse$BodyHandlers", "ofFile",
+                ctx -> dev.javabyte.env.SimHttpClient.toFile(files, (java.nio.file.Path) ctx.arg(0)));
+        stubs.on("java/net/http/HttpResponse$BodyHandlers", "ofFileDownload",
+                ctx -> dev.javabyte.env.SimHttpClient.toDownload(files, (java.nio.file.Path) ctx.arg(0)));
+        stubs.on("java/net/http/HttpResponse$BodySubscribers", "ofFile",
+                ctx -> new dev.javabyte.env.SimHttpClient.FileSubscriber(files, (java.nio.file.Path) ctx.arg(0)));
 
         stubs.on("java/net/InetAddress", "getByName", ctx -> network.resolve(ctx.stringArg(0)));
         stubs.on("java/net/InetAddress", "getAllByName", ctx -> new InetAddress[] {network.resolve(ctx.stringArg(0))});

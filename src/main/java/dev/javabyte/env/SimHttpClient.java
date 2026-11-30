@@ -43,6 +43,7 @@ public final class SimHttpClient extends HttpClient {
 
     private final NetworkSimulator network;
     private final Builder settings;
+    private boolean terminated;
 
     /** A client with the default settings, as {@code HttpClient.newHttpClient()} gives. */
     public SimHttpClient(NetworkSimulator network) {
@@ -58,7 +59,7 @@ public final class SimHttpClient extends HttpClient {
     @Override public Optional<Duration> connectTimeout() { return Optional.ofNullable(settings.connectTimeout); }
     @Override public Redirect followRedirects() { return settings.redirect; }
     @Override public Optional<ProxySelector> proxy() { return Optional.ofNullable(settings.proxy); }
-    @Override public SSLContext sslContext() { return settings.sslContext; }
+    @Override public SSLContext sslContext() { return settings.sslContext == null ? trustingContext() : settings.sslContext; }
     @Override public SSLParameters sslParameters() { return settings.sslParameters == null ? new SSLParameters() : settings.sslParameters; }
     @Override public Optional<Authenticator> authenticator() { return Optional.ofNullable(settings.authenticator); }
     @Override public Version version() { return settings.version; }
@@ -98,11 +99,28 @@ public final class SimHttpClient extends HttpClient {
 
     // Lifecycle methods that HttpClient gained in Java 21. Declared without @Override so that
     // this class also compiles against Java 17, where they are simply extra methods.
-    public void close() { }
-    public void shutdown() { }
-    public void shutdownNow() { }
-    public boolean isTerminated() { return false; }
-    public boolean awaitTermination(Duration duration) { return true; }
+    // No exchange is ever in flight, so a client that is shut down has terminated.
+    public void close() { terminated = true; }
+    public void shutdown() { terminated = true; }
+    public void shutdownNow() { terminated = true; }
+    public boolean isTerminated() { return terminated; }
+    public boolean awaitTermination(Duration duration) { return terminated; }
+
+    /**
+     * What {@code sslContext()} answers when the sample set none: a real client never answers
+     * null. The JDK's default context reads the machine's certificate store from disk, so this
+     * one is built on the trust manager that accepts everything; it never makes a connection,
+     * since every socket factory the sample can obtain is simulated.
+     */
+    private static SSLContext trustingContext() {
+        try {
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(null, new javax.net.ssl.TrustManager[] {new SimTrustManagerFactory.AcceptAll()}, null);
+            return context;
+        } catch (java.security.GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /**
      * The bytes a request would send. The JDK's publishers (of a string, a byte array, an input
@@ -163,6 +181,87 @@ public final class SimHttpClient extends HttpClient {
         } catch (CompletionException e) {
             throw new IOException(e.getCause() == null ? e : e.getCause());
         }
+    }
+
+    // ------------------------------------------------------------------ bodies kept in files
+    //
+    // The JDK's file variants of a body read and write the real disk, so they never run. The
+    // ones below do the same work on the virtual disk: a download to a file is how a dropper
+    // saves its payload with this client, and the report should show the file.
+
+    /** {@code BodyPublishers.ofFile}: the virtual file's bytes, read when the request is built. */
+    public static HttpRequest.BodyPublisher fileBody(VirtualFileSystem files, java.nio.file.Path path) throws java.io.FileNotFoundException {
+        byte[] data = files.read(path.toString());
+        if (data == null) {
+            throw new java.io.FileNotFoundException(path + " not found");
+        }
+        return HttpRequest.BodyPublishers.ofByteArray(data);
+    }
+
+    /** {@code BodyHandlers.ofFile}: the response body becomes the virtual file {@code path}. */
+    public static HttpResponse.BodyHandler<java.nio.file.Path> toFile(VirtualFileSystem files, java.nio.file.Path path) {
+        java.util.Objects.requireNonNull(path);
+        return info -> new FileSubscriber(files, path);
+    }
+
+    /**
+     * {@code BodyHandlers.ofFileDownload}: a file in {@code directory} named by the response's
+     * {@code Content-Disposition} header. As with the JDK's handler, a response without the
+     * header, or naming anything but a plain file name, fails the exchange.
+     */
+    public static HttpResponse.BodyHandler<java.nio.file.Path> toDownload(VirtualFileSystem files, java.nio.file.Path directory) {
+        java.util.Objects.requireNonNull(directory);
+        return info -> {
+            String disposition = info.headers().firstValue("Content-Disposition")
+                    .orElseThrow(() -> new java.io.UncheckedIOException(new IOException("No Content-Disposition header")));
+            java.util.regex.Matcher named = FILE_NAME.matcher(disposition);
+            String name = named.find() ? (named.group(1) != null ? named.group(1) : named.group(2)).trim() : "";
+            if (name.isEmpty() || name.equals(".") || name.equals("..") || name.contains("/") || name.contains("\\")) {
+                throw new java.io.UncheckedIOException(new IOException("Illegal file name in header " + disposition));
+            }
+            return new FileSubscriber(files, directory.resolve(name));
+        };
+    }
+
+    /** The {@code filename} parameter of a {@code Content-Disposition} header, quoted or bare. */
+    private static final java.util.regex.Pattern FILE_NAME =
+            java.util.regex.Pattern.compile("(?i)\\bfilename\\s*=\\s*(?:\"([^\"]*)\"|([^;]*))");
+
+    /** Collects a response body and writes it to the virtual disk when it is complete. */
+    public static final class FileSubscriber implements HttpResponse.BodySubscriber<java.nio.file.Path>, StandIn {
+        private final VirtualFileSystem files;
+        private final java.nio.file.Path path;
+        private final ByteArrayOutputStream collected = new ByteArrayOutputStream();
+        private final CompletableFuture<java.nio.file.Path> written = new CompletableFuture<>();
+
+        /** A subscriber that writes to {@code path} on {@code files}; also what {@code BodySubscribers.ofFile} gives. */
+        public FileSubscriber(VirtualFileSystem files, java.nio.file.Path path) {
+            this.files = files;
+            this.path = java.util.Objects.requireNonNull(path);
+        }
+
+        @Override public void onSubscribe(Flow.Subscription subscription) { subscription.request(Long.MAX_VALUE); }
+
+        @Override
+        public void onNext(List<ByteBuffer> parts) {
+            for (ByteBuffer part : parts) {
+                files.checkBuffered((long) collected.size() + part.remaining()); // ends the run past limits.maxWrittenBytes
+                byte[] bytes = new byte[part.remaining()];
+                part.get(bytes);
+                collected.write(bytes, 0, bytes.length);
+            }
+        }
+
+        @Override public void onError(Throwable failure) { written.completeExceptionally(failure); }
+
+        @Override
+        public void onComplete() {
+            files.write(path.toString(), collected.toByteArray());
+            written.complete(path);
+        }
+
+        @Override public java.util.concurrent.CompletionStage<java.nio.file.Path> getBody() { return written; }
+        @Override public String standsFor() { return "java/net/http/HttpResponse$BodySubscriber"; }
     }
 
     // The helper objects below implement JDK interfaces and have no JDK superclass. Each names

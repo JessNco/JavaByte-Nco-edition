@@ -36,9 +36,12 @@ pub struct ReportEventsSource {
 impl ReportEventsSource {
     /// Reads a report and keeps its events. A report whose `schemaVersion` is not
     /// [`SUPPORTED_SCHEMA`] is refused with a message, rather than shown wrongly.
-    pub fn read(reader: impl Read) -> Result<Self, String> {
+    pub fn read(mut reader: impl Read) -> Result<Self, String> {
+        let not_a_report = |detail: String| javabyte_gui_protocol::t!("error-not-a-report", detail = detail);
+        let mut text = String::new();
+        reader.read_to_string(&mut text).map_err(|e| not_a_report(e.to_string()))?;
         let report: ReportEvents =
-            serde_json::from_reader(std::io::BufReader::new(reader)).map_err(|e| javabyte_gui_protocol::t!("error-not-a-report", detail = e.to_string()))?;
+            serde_json::from_str(&javabyte_gui_protocol::stream::readable_json(&text)).map_err(|e| not_a_report(e.to_string()))?;
         if report.schema_version != SUPPORTED_SCHEMA {
             return Err(javabyte_gui_protocol::t!("error-report-version", found = report.schema_version, supported = SUPPORTED_SCHEMA));
         }

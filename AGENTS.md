@@ -45,6 +45,7 @@ Everything here also works for a person; it is just written as a procedure.
    | `summary.filesWritten` contains a `.jar` or `.class` | Run JavaByte on the copy under `dropped/` |
    | Events `file.read-missing` | Add the file under `environment.files` |
    | Events `net.http` with `matchedRule: none` | Add a rule under `network.http` to feed a reply |
+   | The sample downloads to a file by the server's name (`BodyHandlers.ofFileDownload`) and fails with "No Content-Disposition header" | Give the rule a `Content-Disposition: attachment; filename="..."` header |
    | Run ended `sleep-budget` in a retry loop | Supply the reply it is waiting for, or raise `limits.maxSleeps` |
    | Event `lifecycle.silent-loop` or outcome `silent-loop` | Look at its `location` and `stack`: usually a wait on something that failed earlier (check the `gap` events before it). If the sample was only computing, raise `limits.maxSilentInstructions` |
    | An environment check stops the sample early | Add a `hooks` entry forcing the check's result |

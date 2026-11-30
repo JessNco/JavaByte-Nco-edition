@@ -144,6 +144,9 @@ wrong.
 | `timing-threads` | Thread checks see a real Java 8 JVM: main has id 1, and the thread list holds the JVM's system threads but no debugger thread |
 | `timing-parallel` | Parallel APIs beyond `parallelStream` give the right answer without any real thread |
 | `http-rat`, `http-rat-offline`, `http-rat-idle` | Command loop over HTTP driven by rules; no network; no commands |
+| `http-client`, `http-client-offline` | The same over `java.net.http.HttpClient`: text, byte and stream bodies each way, a handler of the sample's own, `sendAsync`, an error status; no network |
+| `constructor-entry` | A constructor as the entry point, as for a Forge mod class; the framework object it is passed is a placeholder |
+| `odd-strings` | A decoded string holding half a surrogate pair; the trace and report are still written and keep the value |
 | `socket-rat`, `socket-rat-tls`, `socket-rat-reconnect` | Binary protocol over a socket; TLS; reconnect loop |
 | `stealer` | Credential file theft, in-memory zip, AES-GCM, HTTPS upload |
 | `ransom` | Directory walk, file encryption, note, backup removal |
@@ -176,7 +179,7 @@ lifted, its scenario fails and names the documentation to update.
 
 | Scenario | Limitation | What the report shows |
 | --- | --- | --- |
-| `limitation-http-client` | `java.net.http.HttpClient` is not simulated | `policy.blocked`; no `net.http` |
+| `limitation-websocket` | WebSocket is not simulated | `gap.unsupported`; no connection |
 | `limitation-server-socket` | Listening sockets never accept | `net.listen` with the port |
 | `limitation-udp` | UDP is not simulated | `policy.blocked`; the DNS lookup is still seen |
 | `limitation-virtual-time` | Time is virtual | An hour of sleep passes at once on every clock |
@@ -220,11 +223,11 @@ Run them before a release and after any change to the interpreter, the router or
 | `silentnet` | SilentNet | Relaunch argument; DNS-over-HTTPS and blockchain RPC endpoints over TLS |
 | `irahook-qprotect` | IRAHook | No main class; with the mod entry point, calls hidden behind the sample's own `invokedynamic` resolve and the RPC requests appear |
 | `discord-stealer` | (untagged) | About thirty profile paths probed; a planted profile is read |
-| `runelite-agent` | (untagged) | Java agent entry point; DES and Blowfish strings decrypted. **Limitation:** uses `HttpClient`, so no request is recorded |
+| `runelite-agent` | (untagged) | Java agent entry point; DES and Blowfish strings decrypted; its `HttpClient` requests recorded with the token header |
 | `funrat-skidfuscator` | FunRAT (tagged) | Two layers of string decryption. **Limitation:** stops at a missing Minecraft class |
 | `bombay` | Bombay | **Limitation:** stops at the missing Fabric loader; the report names the class |
 
-Three of the nine are kept as limitation cases on purpose. A corpus of only successes would
+Two of the nine are kept as limitation cases on purpose. A corpus of only successes would
 hide where the tool stops.
 
 ## Coverage

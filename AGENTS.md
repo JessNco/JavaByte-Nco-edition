@@ -54,7 +54,8 @@ Everything here also works for a person; it is just written as a procedure.
    | `thread.stopped` with "would block forever", or outcome `blocked` | That thread was waiting for something no other thread provides, often a network reply; supply it |
    | A value in an event ends in `...(N chars)` or `...(N bytes)` | Raise `trace.previewLength` |
    | Event `crypto.not-recorded` | The sample hashes or decrypts in a long loop and later hashes, MACs and partial cipher output were left out. Keys and final output are still there; raise `limits.maxEventsPerCategory` to see more |
-   | `policy.blocked` for `java/net/http/HttpClient` | That API is not simulated. Look for the URL in `string.returned` events |
+   | `gap.unsupported` naming WebSocket | WebSocket is not simulated. Look for the address in `string.returned` events |
+   | A mod class whose work starts in its constructor (a Forge `@Mod` class) | Use `type: method` with `method: '<init>'`. Parameters you give no value for, whose class is missing, become placeholders |
    | You need to compare two runs | Set `environment.clockStart`; random numbers are already seeded by `environment.randomSeed` |
 
 5. **Stop** when a further run adds nothing new, and summarise.

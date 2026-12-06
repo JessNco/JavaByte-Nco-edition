@@ -151,6 +151,7 @@ wrong.
 | `stealer` | Credential file theft, in-memory zip, AES-GCM, HTTPS upload |
 | `ransom` | Directory walk, file encryption, note, backup removal |
 | `background` | Timers, scheduled executors, asynchronous futures, shutdown hooks |
+| `service-loader`, `service-loader-none` | `ServiceLoader` as SLF4J 2 uses it: providers from the sample's service file, checked as a real loader checks them (missing, not a subtype, no public constructor, a JDK class skipped) and built in the interpreter; with none, the no-op fallback |
 | `desktop` | Screen capture, clipboard, dialogs and browser launch are blocked and reported |
 | `serialized-config` | Deserialization of a config; the filter stops a gadget class |
 | `file-operations` | Every common file API against the virtual disk |
@@ -166,6 +167,7 @@ before the limit survives.
 | `limit-timeout` | `limits.timeoutSeconds` | `timeout` |
 | `limit-call-depth` | `limits.maxCallDepth` | A `StackOverflowError` the sample can catch |
 | `limit-sleeps` | `limits.maxSleeps` | `sleep-budget` |
+| `limit-cleaner-thread` | `limits.maxSleeps` | A daemon cleaner thread polling `ReferenceQueue.remove(timeout)` is stopped on the sleep budget; no `timeout` |
 | `limit-silent-loop` | `limits.maxSilentInstructions` | Event `lifecycle.silent-loop`; the spinning thread is stopped and the rest finishes |
 | `limit-blocked` | (deadlock detection) | `blocked` |
 | `limit-tasks` | `limits.maxTasks` | Event `thread.task-limit-reached` |

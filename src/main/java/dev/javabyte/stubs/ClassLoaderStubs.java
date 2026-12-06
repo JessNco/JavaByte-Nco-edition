@@ -3,6 +3,7 @@ package dev.javabyte.stubs;
 import dev.javabyte.env.SimLoaderSupport;
 import dev.javabyte.env.SimPlatformClassLoader;
 import dev.javabyte.env.SimSecureClassLoader;
+import dev.javabyte.env.SimServiceLoader;
 import dev.javabyte.env.SimURLClassLoader;
 import dev.javabyte.env.SimulatedLoader;
 import dev.javabyte.host.CallContext;
@@ -74,6 +75,11 @@ final class ClassLoaderStubs {
         // that constructs one directly gets the same simulated loader, never a real one, whose
         // parent would be the emulator's own application loader.
         vm.stubs.on("java/security/SecureClassLoader", "<init>", ctx -> secureLoader(ctx));
+        // A real ServiceLoader asks a real class loader for provider classes. The simulated one
+        // reads the sample's service files and builds providers in the interpreter. The loader
+        // argument does not matter: every guest class lives in one namespace.
+        vm.stubs.on("java/util/ServiceLoader", "load", ctx -> serviceLoader(vm, ctx, true));
+        vm.stubs.on("java/util/ServiceLoader", "loadInstalled", ctx -> serviceLoader(vm, ctx, false));
 
         // sun.misc.Unsafe is never made available, but its class-defining methods are a common
         // way to load a payload without a class loader, so those calls are honoured.
@@ -152,6 +158,23 @@ final class ClassLoaderStubs {
             case 1 -> new SimSecureClassLoader(ctx.arg(0) instanceof ClassLoader parent ? parent : null);
             default -> new SimSecureClassLoader(ctx.stringArg(0), ctx.arg(1) instanceof ClassLoader parent ? parent : null);
         };
+    }
+
+    /**
+     * {@code ServiceLoader.load(Class)}, {@code load(Class, ClassLoader)}, {@code load(ModuleLayer,
+     * Class)} and {@code loadInstalled(Class)}: the service is whichever argument is a class.
+     */
+    private static Object serviceLoader(VirtualMachine vm, CallContext ctx, boolean search) {
+        for (int i = 0; i < ctx.argCount(); i++) {
+            Object arg = ctx.arg(i);
+            if (arg instanceof GuestClass guest) {
+                return new SimServiceLoader(vm, guest, search);
+            }
+            if (arg instanceof Class<?> cls) {
+                return new SimServiceLoader(vm, cls, search);
+            }
+        }
+        throw ctx.raise(new NullPointerException("service interface is null"));
     }
 
     /** Creates the guest's {@code URLClassLoader} from any constructor or {@code newInstance} overload. */

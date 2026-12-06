@@ -1,0 +1,15 @@
+description: A daemon cleaner thread polling a reference queue for ever (as JNA's does) waits in virtual time and is ended by the sleep budget, instead of holding the run until the wall-clock limit.
+techniques: [limit, sleep-budget, virtual-time, background-thread]
+fixture: dev.javabyte.guest.sim.Limits
+stages:
+  - name: run
+    config:
+      entryPoints: [{args: [cleaner]}]
+      limits: {timeoutSeconds: 30}
+    expect:
+      stdout: ['^started cleaner$', '^finished cleaner$', '^cleaner got the enqueued reference$']
+      forbidOutcomes: [timeout, silent-loop]
+      events:
+        - {category: thread, action: stopped, where: {task: Cleaner, reason: 'SLEEP_BUDGET'}, because: 'the loop ends on the sleep budget, as any other wait that never ends'}
+      absent:
+        - {category: policy, action: blocked, where: {member: ReferenceQueue}, because: 'ReferenceQueue.remove is a timed wait, not a blocked call'}

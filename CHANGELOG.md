@@ -174,6 +174,25 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- `ServiceLoader` is simulated instead of refused. Refusing it gave the sample `null`, so a
+  library that finds its back end this way failed to initialise: SLF4J 1.8 and later went into
+  its failed state ("org.slf4j.LoggerFactory in failed state") and took the sample's entry point
+  down with the first logger. Providers now come from the sample's
+  `META-INF/services/<service>` files and are built by the interpreter. Each is checked as a
+  real loader checks it before any of its code runs (it exists, is a subtype of the service, is
+  public and has a public no-argument constructor), and a failed check or a failing
+  constructor gives the sample a `ServiceConfigurationError` with the JDK's message and cause;
+  with no provider, SLF4J falls back to its no-operation logger. Only classes of the sample or
+  its class path can be providers: a JDK class named in a service file is passed over, as a
+  real loader passes over a class of a named module. The new event `class.service-loader`
+  names the service and the providers found, once per service and provider list. Where the sample and a class-path jar both have a file for one service, only
+  the sample's is read.
+- `ReferenceQueue.remove` waits in virtual time instead of being refused. A cleaner thread
+  (JNA's, among others) that polls its queue with a timeout got `null` at once, so its loop ran
+  without time passing until the wall-clock limit ended the whole run. The timed form now counts
+  as a sleep, so such a loop ends on the sleep budget (`thread.stopped`, `SLEEP_BUDGET`); the
+  untimed form waits for the other threads and ends the task when it would wait for ever. The
+  emulator never collects garbage, so only a reference the sample enqueues itself arrives.
 - A commit on a branch with a pull request ran the desktop app's workflow twice, once for
   the push and once for the pull request; it now runs once. A newer commit cancels the run of
   the one before it, except on main.

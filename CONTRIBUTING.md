@@ -52,6 +52,25 @@ Expectations in `ContractTest` are the public interface. Changing one means a ca
 may break: record it in the changelog, and raise `schemaVersion` if a report field was removed,
 renamed or redefined.
 
+## Samples and GitHub Actions
+
+GitHub's terms allow Actions for building, testing and publishing the project a workflow
+belongs to, not as general computing and not to work on other sites. For a malware research
+tool the line is easy to cross without meaning to, so these hold for every change:
+
+- **No malware in the repository.** Samples, dropped files and analysis output are never
+  committed (`samples/` and `javabyte-out/` are ignored). Scenarios name a sample by its hash
+  and its MalwareBazaar page; test fixtures are harmless programs written for the tests.
+- **No samples on a runner.** A workflow never downloads, unpacks or analyses a sample. The
+  real-sample tests run on your own machine ([docs/TESTING.md](docs/TESTING.md#real-malware))
+  and skip in CI.
+- **No schedules.** A workflow runs because the code changed or a person started it.
+- **No other sites.** A workflow names no host but this platform and the one download listed
+  in the script below. Package registries reached by build tools are the exception.
+
+`scripts/check-workflow-rules.sh` checks the last three on every pull request. If a change
+needs a new host, add it to the list in that script and say why in the pull request.
+
 ## Conventions
 
 - **Comments say why.** A comment should explain a decision or a constraint that the code

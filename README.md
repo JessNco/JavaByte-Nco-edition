@@ -210,7 +210,9 @@ are in [docs/SELFTEST.md](docs/SELFTEST.md); the expectations are executable, se
   never from the analysis computer.
 - **Missing libraries become phantoms.** A class that is neither in the sample nor allowed from
   the JDK is replaced by a placeholder whose methods return neutral values. Add the library to
-  `classpath` to have it interpreted instead.
+  `classpath` to have it interpreted instead. The exception is code that catches
+  `NoClassDefFoundError` around the reference, which is how a library tests for an optional
+  dependency: it gets the error, as on a real JVM.
 - **No GUI.** AWT and Swing are blocked; calls are reported.
 - **Deserialization is filtered** to value types and cryptographic keys.
 - **Nested archives** (a jar inside a jar) are not mounted automatically.

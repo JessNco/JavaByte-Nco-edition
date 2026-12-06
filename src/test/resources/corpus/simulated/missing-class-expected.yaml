@@ -1,0 +1,14 @@
+description: A library that tests for an optional class by catching NoClassDefFoundError (as SLF4J 1.7 looks for its binder) gets that error and falls back, where a placeholder would make it fail. Code that only catches Throwable still gets the placeholder.
+techniques: [missing-class, optional-dependency, logging-library]
+fixture: dev.javabyte.guest.sim.LegacyLoggerLookup
+stages:
+  - name: run
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^no back end: dev/javabyte/guest/sim/Payload$'
+        - '^logger back end: no-op$'
+        - '^wrapped: null$'
+      events:
+        - {category: class, action: absent, where: {class: 'sim/Payload$', handledBy: 'LegacyLoggerLookup\.bind'}, because: the error is the faithful answer and names who was prepared for it}
+        - {category: gap, action: missing-class, where: {class: 'sim/Payload$'}, max: 1, because: 'only the unprepared reference is a gap'}

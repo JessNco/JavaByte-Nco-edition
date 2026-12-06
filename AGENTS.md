@@ -160,9 +160,14 @@ Useful single events:
   by the simulation.
 - `crypto.provider-change`: `provider`, `operation`, `key`. The sample tried to change a
   security provider; it changed only its own private copy.
+- `class.absent`: `class`, `handledBy`. A class that is neither in the sample nor on the
+  class path was referenced by code that catches `NoClassDefFoundError`, and got that error,
+  as on a real JVM. Usually a library testing for an optional dependency (SLF4J 1.7 and its
+  binder). Not a gap; add the library to `classpath` only if you want the other branch run.
 - `class.service-loader`: `service`, `providers`. The sample (or a library in it) looked up a
-  service with `ServiceLoader`; `providers` lists the classes named in its
-  `META-INF/services` file, comma-separated, empty when there is none.
+  service with `ServiceLoader`; `providers` lists the classes named in the
+  `META-INF/services` files of the sample and its class path, comma-separated, empty when
+  there are none.
 - `class.url-loader`: `urls`. The sample made a `URLClassLoader`; `class.url-loader-add`
   (`url`) when it added a URL later.
 - `policy.blocked` with `kind: url-open-by-jdk`: JDK code tried to open a URL on the sample's

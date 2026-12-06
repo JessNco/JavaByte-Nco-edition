@@ -62,6 +62,7 @@ and CI fails if the committed copy drifts from what the tool produces.
 | `report/ArtifactsTest` | 1 | Saved artifact paths use `/` on every system, so reports read the same elsewhere |
 | `FuzzTest` | 5 | About 1,350 mutated inputs by default: corrupted class files, invalid instruction streams, damaged archives, and corrupted class files given to the disassembler. None may end as `internal-error`, throw, or overrun its limits |
 | `ModernJdkTest` | 8 | Java 21 thread builders run their threads on the scheduler; the default socket factory and the trust manager factory reach the simulated network; key derivations, hashes and MACs are recorded with their inputs; a loop of hashes cannot push keys out of the report; `trace.previewLength` |
+| `ServiceLookupTest` | 1 | A `ServiceLoader` lookup finds the providers of every jar on the class path, each from its own service file, the sample's first |
 | `EscapeTest` | 1 | About a hundred escape attempts leave no file, process, thread or connection on the real machine |
 | `TypeConfusionTest` | 6 | Generated classes whose calls and field instructions name one class with another object underneath (the Java compiler never writes these), a static JDK method reached through a simulated object, and a stream filter meant to switch the deserialization guard off. Each must leave the real JVM and disk untouched |
 | `HostCallbackTest` | 8 | Runs the `HostCallbacks` fixture against a local listener. It checks URLs in collections, providers and loaders handed to JDK code, reverse lookups and the loader hierarchy for Java 8 and 17 profiles. Its provider-route test scans `java.base` for allow-listed methods returning a `Provider` and fails on any that has no stub |
@@ -152,6 +153,7 @@ wrong.
 | `ransom` | Directory walk, file encryption, note, backup removal |
 | `background` | Timers, scheduled executors, asynchronous futures, shutdown hooks |
 | `service-loader`, `service-loader-none` | `ServiceLoader` as SLF4J 2 uses it: providers from the sample's service file, checked as a real loader checks them (missing, not a subtype, no public constructor, a JDK class skipped) and built in the interpreter; with none, the no-op fallback |
+| `missing-class-expected` | A library that tests for an optional class by catching `NoClassDefFoundError`, as SLF4J 1.7 looks for its binder, gets the error and falls back; code that only catches `Throwable` still gets the placeholder |
 | `desktop` | Screen capture, clipboard, dialogs and browser launch are blocked and reported |
 | `serialized-config` | Deserialization of a config; the filter stops a gadget class |
 | `file-operations` | Every common file API against the virtual disk |
@@ -187,7 +189,7 @@ lifted, its scenario fails and names the documentation to update.
 | `limitation-virtual-time` | Time is virtual | An hour of sleep passes at once on every clock |
 | `limitation-native-unbound` | Native code needs the bridge | `native.call`, result zero |
 | `limitation-native-missing-library` | A library must be on the virtual disk | `UnsatisfiedLinkError` |
-| `limitation-missing-class` | Missing libraries become phantoms | `gap.missing-class` |
+| `limitation-missing-class` | Missing libraries become phantoms, unless the code catches `NoClassDefFoundError` (`missing-class-expected`) | `gap.missing-class` |
 | `limitation-nested-jar` | Jars inside the jar are not mounted | Readable as data, classes not found |
 | `limitation-no-parallelism` | Threads are interleaved | Unsynchronised writers finish; the run is repeatable |
 

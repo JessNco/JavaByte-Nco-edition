@@ -278,7 +278,7 @@ public final class InvocationRouter {
             return runStub(stub, new CallContext(vm, owner, "<init>", desc, null, args, false));
         }
         if (vm.host.findClass(owner) == null) {
-            vm.events.addOnce(owner, "gap", "missing-class", "class", owner);
+            missingClass(owner);
             return new PhantomObject(owner);
         }
         if (mayRun(owner, "<init>", desc)) {
@@ -445,7 +445,7 @@ public final class InvocationRouter {
             return vm.host.invoke(owner, name, desc, receiver, args, special);
         }
         if (vm.host.findClass(owner) == null) {
-            vm.events.addOnce(owner, "gap", "missing-class", "class", owner);
+            missingClass(owner);
             vm.events.addOnce(owner + name + desc, "policy", "phantom-call", "method", owner + '.' + name + desc);
             return neutralResult(desc);
         }
@@ -667,6 +667,27 @@ public final class InvocationRouter {
     private void traceHostCall(String owner, String name, String desc, Object[] args) {
         if (vm.config.trace.hostCalls) {
             vm.events.writeTrace("[host] " + owner + '.' + name + desc + describeArgs(args));
+        }
+    }
+
+    /**
+     * A reference to a class that is neither the sample's nor the JDK's. Where the code is
+     * prepared for that (see {@link VirtualMachine#preparedForMissingClass}) it gets the
+     * {@code NoClassDefFoundError} a JVM would throw, which is no gap but the faithful answer,
+     * recorded as {@code class.absent}. Everywhere else this records the gap and returns, and
+     * the caller carries on with a placeholder.
+     */
+    private void missingClass(String owner) {
+        absentIfPreparedFor(owner);
+        vm.events.addOnce(owner, "gap", "missing-class", "class", owner);
+    }
+
+    /** Throws the guest's {@code NoClassDefFoundError} for {@code owner} if the running code is prepared for it. */
+    void absentIfPreparedFor(String owner) {
+        GuestMethod prepared = vm.preparedForMissingClass();
+        if (prepared != null) {
+            vm.events.addOnce("absent:" + owner, "class", "absent", "class", owner, "handledBy", prepared.id);
+            throw vm.raise(new NoClassDefFoundError(owner));
         }
     }
 

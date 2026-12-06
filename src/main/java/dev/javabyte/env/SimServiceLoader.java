@@ -23,9 +23,10 @@ import org.objectweb.asm.tree.InnerClassNode;
 
 /**
  * Imitates {@code java.util.ServiceLoader}, which is final and would ask a real class loader for
- * the provider classes. Providers are read from the sample's {@code META-INF/services/<service>}
- * files and built by the interpreter, so a provider is only ever a class of the sample (or of a
- * jar on the configured class path). Services the JDK itself provides have no providers here.
+ * the provider classes. Providers are read from the {@code META-INF/services/<service>} files of
+ * the sample and of every jar on the configured class path, and built by the interpreter, so a
+ * provider is only ever a class of the sample or of such a jar. Services the JDK itself
+ * provides have no providers here.
  *
  * <p>Libraries look up their back end this way; SLF4J 2 is the common case. When the lookup was
  * simply refused, they failed to initialise and took the sample's entry point down with them.
@@ -38,7 +39,7 @@ import org.objectweb.asm.tree.InnerClassNode;
  */
 public final class SimServiceLoader implements StandIn, Iterable<Object> {
 
-    /** A bound on lines read from one service file, which comes from the sample. */
+    /** A bound on the providers of one service; the files that list them come from the sample. */
     private static final int MAX_PROVIDERS = 256;
 
     private final VirtualMachine vm;
@@ -58,7 +59,7 @@ public final class SimServiceLoader implements StandIn, Iterable<Object> {
         this.vm = vm;
         this.serviceType = serviceType;
         this.service = serviceType instanceof GuestClass guest ? guest.dottedName() : ((Class<?>) serviceType).getName();
-        this.names = search ? providerNames(vm.classes.resource("META-INF/services/" + service)) : List.of();
+        this.names = search ? providerNames(vm.classes.serviceFiles(service)) : List.of();
         this.built = new Object[names.size()];
         String providers = String.join(",", names);
         // Libraries may look up on every call; one event per service and provider list is enough.
@@ -71,17 +72,20 @@ public final class SimServiceLoader implements StandIn, Iterable<Object> {
         return "java/util/ServiceLoader";
     }
 
-    /** The provider class names in a service file: one per line, {@code #} starts a comment. */
-    static List<String> providerNames(byte[] file) {
+    /**
+     * The provider class names in a service's files, the sample's file first and then each
+     * class-path archive's: one name per line, {@code #} starts a comment, a name listed twice
+     * counts once.
+     */
+    static List<String> providerNames(List<byte[]> files) {
         List<String> names = new ArrayList<>();
-        if (file == null) {
-            return names;
-        }
-        for (String line : new String(file, StandardCharsets.UTF_8).split("\n")) {
-            int comment = line.indexOf('#');
-            String name = (comment >= 0 ? line.substring(0, comment) : line).trim();
-            if (!name.isEmpty() && !names.contains(name) && names.size() < MAX_PROVIDERS) {
-                names.add(name);
+        for (byte[] file : files) {
+            for (String line : new String(file, StandardCharsets.UTF_8).split("\n")) {
+                int comment = line.indexOf('#');
+                String name = (comment >= 0 ? line.substring(0, comment) : line).trim();
+                if (!name.isEmpty() && !names.contains(name) && names.size() < MAX_PROVIDERS) {
+                    names.add(name);
+                }
             }
         }
         return names;

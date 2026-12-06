@@ -169,6 +169,22 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- `ServiceLoader` is simulated instead of refused. Refusing it gave the sample `null`, so a
+  library that finds its back end this way failed to initialise: SLF4J 1.8 and later went into
+  its failed state ("org.slf4j.LoggerFactory in failed state") and took the sample's entry point
+  down with the first logger. Providers now come from the sample's
+  `META-INF/services/<service>` files and are built by the interpreter; a provider that is
+  missing or fails gives the sample a `ServiceConfigurationError`, as a real JVM does, and with
+  none SLF4J falls back to its no-operation logger. Only classes of the sample or its class
+  path can be providers. The new event `class.service-loader` names the service and the
+  providers found. Where the sample and a class-path jar both have a file for one service, only
+  the sample's is read.
+- `ReferenceQueue.remove` waits in virtual time instead of being refused. A cleaner thread
+  (JNA's, among others) that polls its queue with a timeout got `null` at once, so its loop ran
+  without time passing until the wall-clock limit ended the whole run. The timed form now counts
+  as a sleep, so such a loop ends on the sleep budget (`thread.stopped`, `SLEEP_BUDGET`); the
+  untimed form waits for the other threads and ends the task when it would wait for ever. The
+  emulator never collects garbage, so only a reference the sample enqueues itself arrives.
 - CI's Maven cache went stale without anyone noticing: two plugins the build runs had no
   version in `pom.xml`, so they followed the CI image's Maven while the cache key followed
   `pom.xml`, and every job downloaded them from Maven Central (which at times answered 429 and

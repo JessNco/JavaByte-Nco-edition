@@ -1,0 +1,10 @@
+description: With no provider in the sample, a ServiceLoader lookup finds nothing, so a library such as SLF4J falls back to its no-operation logger instead of failing to initialise.
+techniques: [service-loader, static-initialiser, logging-library]
+fixture: dev.javabyte.guest.sim.LoggerLookup
+stages:
+  - name: run
+    expect:
+      outcomes: [completed]
+      forbidOutcomes: [uncaught-exception]
+      stdout: ['^no back end found, using no-op$', '^logger back end: no-op$', '^providers listed: 0$']
+      maxGaps: 0

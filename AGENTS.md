@@ -160,6 +160,9 @@ Useful single events:
   by the simulation.
 - `crypto.provider-change`: `provider`, `operation`, `key`. The sample tried to change a
   security provider; it changed only its own private copy.
+- `class.service-loader`: `service`, `providers`. The sample (or a library in it) looked up a
+  service with `ServiceLoader`; `providers` lists the classes named in its
+  `META-INF/services` file, comma-separated, empty when there is none.
 - `class.url-loader`: `urls`. The sample made a `URLClassLoader`; `class.url-loader-add`
   (`url`) when it added a URL later.
 - `policy.blocked` with `kind: url-open-by-jdk`: JDK code tried to open a URL on the sample's

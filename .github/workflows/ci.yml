@@ -7,6 +7,12 @@ on:
     branches: [main]
   pull_request:
 
+# A newer commit on the same branch or pull request replaces the run of the older one. Runs on
+# main are left to finish: they save the caches every other branch starts from.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions:
   contents: read
 
@@ -35,6 +41,11 @@ jobs:
       - name: Every action is pinned to a commit
         if: matrix.java == '21'
         run: scripts/check-action-pins.sh
+      # GitHub Actions is for building this project, not for analysing samples or working on
+      # other sites; the script says what that rules out.
+      - name: Workflows only build, test and package
+        if: matrix.java == '21'
+        run: scripts/check-workflow-rules.sh
       - name: Build and test
         run: mvn --batch-mode --no-transfer-progress verify
       # The isolated launcher must run the jar of the version in pom.xml, not an older one left

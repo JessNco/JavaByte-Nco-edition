@@ -6,6 +6,11 @@ Notable changes, newest first. The report's JSON layout has its own version,
 ## Unreleased
 
 ### Security
+- Workflows are held to building, testing and packaging this project, which is what GitHub's
+  terms allow Actions for: a check in CI refuses a workflow that runs on a schedule, refers to
+  malware samples or a sample source, or names a host other than this platform and one listed
+  download. The one request a workflow made to an unrelated site (a reachability check in the
+  Windows sandbox test) now goes to this platform. `CONTRIBUTING.md` has the rules in words.
 - The trust manager factory added for OkHttp handed the sample a security provider of the
   tool's own making, which the sample could write to. A provider is a table of class names the
   JDK constructs on request, so an entry followed by `MessageDigest.getInstance(name, provider)`
@@ -169,6 +174,9 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- A commit on a branch with a pull request ran the desktop app's workflow twice, once for
+  the push and once for the pull request; it now runs once. A newer commit cancels the run of
+  the one before it, except on main.
 - CI's Maven cache went stale without anyone noticing: two plugins the build runs had no
   version in `pom.xml`, so they followed the CI image's Maven while the cache key followed
   `pom.xml`, and every job downloaded them from Maven Central (which at times answered 429 and

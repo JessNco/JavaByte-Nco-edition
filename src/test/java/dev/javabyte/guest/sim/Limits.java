@@ -76,6 +76,28 @@ public final class Limits {
                 later.start();
                 break;
             }
+            case "cleaner": {
+                // A daemon cleaner thread as JNA, Netty and others start one: it polls a
+                // reference queue with a timeout for as long as anything is registered.
+                java.lang.ref.ReferenceQueue<Object> queue = new java.lang.ref.ReferenceQueue<>();
+                Object owner = new Object();
+                java.lang.ref.Reference<Object> registered = new java.lang.ref.PhantomReference<>(owner, queue);
+                registered.enqueue();
+                Thread cleaner = new Thread(() -> {
+                    while (true) {
+                        try {
+                            if (queue.remove(30_000) == registered) {
+                                System.out.println("cleaner got the enqueued reference");
+                            }
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                }, "Cleaner");
+                cleaner.setDaemon(true);
+                cleaner.start();
+                break;
+            }
             case "flood":
                 for (int i = 0; i < 500; i++) {
                     System.out.println("line " + i);

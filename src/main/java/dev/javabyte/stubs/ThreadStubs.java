@@ -537,6 +537,7 @@ final class ThreadStubs {
             }
             return queue.poll();
         });
+        installReferenceQueue(vm);
         // A full bounded queue would park the carrier for real until another thread takes.
         stubs.on("java/util/concurrent/BlockingQueue", "put", ctx -> {
             BlockingQueue<?> queue = (BlockingQueue<?>) ctx.receiver;
@@ -570,6 +571,36 @@ final class ThreadStubs {
     }
 
     /** A timeout given as a {@code long} at {@code index} and a {@code TimeUnit} after it, in nanoseconds. */
+    /**
+     * {@code ReferenceQueue.remove}: the wait of cleaner threads (JNA's, Netty's, a sample's own).
+     *
+     * <p>The emulator never collects garbage, so a reference reaches its queue only when guest
+     * code calls {@code enqueue()}. A real remove would park the carrier for real while it holds
+     * the baton; blocking it outright left such a thread spinning without time passing, until
+     * the wall-clock limit. Here the timed form waits in virtual time and counts as a sleep, so
+     * a cleaner loop that polls with a timeout ends on the sleep budget; the untimed form waits
+     * for the other threads and ends the task when none of them can enqueue anything.
+     */
+    private static void installReferenceQueue(VirtualMachine vm) {
+        vm.stubs.on("java/lang/ref/ReferenceQueue", "remove", ctx -> {
+            if (!(ctx.receiver instanceof java.lang.ref.ReferenceQueue<?> queue)) {
+                return ctx.proceed();
+            }
+            long millis = ctx.argCount() == 0 ? 0 : (Long) ctx.arg(0);
+            if (millis < 0) {
+                throw ctx.raise(new IllegalArgumentException("Negative timeout value"));
+            }
+            Object[] removed = new Object[1];
+            java.util.function.BooleanSupplier arrived = () -> (removed[0] = queue.poll()) != null;
+            if (millis == 0) {
+                vm.scheduler.blockUntil(arrived, "ReferenceQueue.remove");
+            } else {
+                vm.scheduler.awaitFor(arrived, millis, "ReferenceQueue.remove");
+            }
+            return removed[0];
+        });
+    }
+
     private static long nanos(CallContext ctx, int index) {
         return ((TimeUnit) ctx.arg(index + 1)).toNanos((Long) ctx.arg(index));
     }

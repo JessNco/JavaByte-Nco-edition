@@ -1,0 +1,42 @@
+package dev.javabyte.guest.sim;
+
+import java.io.InputStream;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Enumeration;
+
+/**
+ * A library that finds its plug-ins by reading every copy of a file on the class path itself,
+ * as libraries did before {@code ServiceLoader} and as some still do (SLF4J 1.7 lists its
+ * binders this way, Spring its factories). Each jar has its own file under the same path.
+ */
+public final class ResourceLister {
+
+    public static void main(String[] args) throws Exception {
+        String path = args.length > 0 ? args[0] : "META-INF/plugins.list";
+        int found = 0;
+        Enumeration<URL> copies = ResourceLister.class.getClassLoader().getResources(path);
+        while (copies.hasMoreElements()) {
+            URL copy = copies.nextElement();
+            try (InputStream in = copy.openStream()) {
+                String archive = copy.toString().replaceAll("^.*/([^/!]+)!/.*$", "$1");
+                System.out.println("copy " + (++found) + " in " + archive + ": " + new String(in.readAllBytes(), StandardCharsets.US_ASCII).trim());
+                System.out.println("url " + copy);
+            }
+        }
+        System.out.println("copies " + found);
+        URL first = ResourceLister.class.getClassLoader().getResource(path);
+        System.out.println("first is the sample's: " + (first != null && first.toString().contains("resourcelister.jar")));
+        System.out.println("thread loader " + count(Thread.currentThread().getContextClassLoader().getResources(path))
+                + " system " + count(ClassLoader.getSystemResources(path)));
+    }
+
+    private static int count(Enumeration<URL> urls) {
+        int count = 0;
+        while (urls.hasMoreElements()) {
+            urls.nextElement();
+            count++;
+        }
+        return count;
+    }
+}

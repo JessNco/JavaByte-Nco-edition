@@ -300,10 +300,8 @@ final class ClassLoaderStubs {
                 return ReflectionStubs.resourceStream(vm, stripSlash(ctx.stringArg(0)));
             case "getResource", "getSystemResource", "findResource":
                 return ReflectionStubs.resourceUrl(vm, stripSlash(ctx.stringArg(0)));
-            case "getResources", "getSystemResources", "findResources": {
-                Object url = ReflectionStubs.resourceUrl(vm, stripSlash(ctx.stringArg(0)));
-                return Collections.enumeration(url == null ? List.of() : List.of(url));
-            }
+            case "getResources", "getSystemResources", "findResources":
+                return Collections.enumeration(ReflectionStubs.resourceUrls(vm, stripSlash(ctx.stringArg(0))));
             case "getURLs":
                 return ctx.receiver instanceof URLClassLoader ? ctx.proceed() : new URL[0];
             case "addURL":
@@ -439,7 +437,9 @@ final class ClassLoaderStubs {
                     archive = vm.env.network.http("GET", url.toExternalForm(), Map.of(), new byte[0]).body();
                 }
                 if (archive != null && archive.length > 0) {
+                    vm.classes.addingFrom(url.toExternalForm());
                     vm.classes.addArchive(archive, "URLClassLoader:" + url);
+                    vm.classes.addingFrom(null);
                     vm.artifacts.save("loaded-archives", VirtualMachine.sha256(archive).substring(0, 16) + ".jar", archive);
                 }
             } catch (IOException e) {

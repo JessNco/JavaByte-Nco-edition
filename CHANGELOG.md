@@ -188,6 +188,12 @@ Notable changes, newest first. The report's JSON layout has its own version,
   names the service and the providers found, once per service and provider list. The files
   of the sample and of every class-path jar are read, the sample's first, so a back end that
   ships in its own jar is found.
+- `ClassLoader.getResources` (and `getSystemResources`, `findResources`) lists a resource once
+  for each archive that has it, the sample's first, then the class path's in order, and each
+  URL opens its own archive's copy. Only the first was listed, so a library that enumerates a
+  file every jar brings (a plug-in list, a manifest, a service file it parses itself) saw one
+  jar. A class-path archive appears to the sample as a file beside it, by file name; its path
+  on the analysis machine is not shown.
 - A library that tests for an optional class by catching `NoClassDefFoundError` gets that
   error, as on a real JVM, instead of a placeholder. SLF4J 1.7 looks for its binder
   (`org.slf4j.impl.StaticLoggerBinder`) this way: with the placeholder it failed to

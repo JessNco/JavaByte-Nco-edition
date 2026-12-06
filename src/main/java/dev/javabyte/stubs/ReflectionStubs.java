@@ -515,9 +515,21 @@ final class ReflectionStubs {
      * fetched through it except by the stubs.
      */
     static Object resourceUrl(VirtualMachine vm, String path) throws java.net.MalformedURLException {
-        boolean found = vm.classes.resource(path) != null;
-        vm.events.addOnce("resource-url:" + path, "resource", "locate", "name", path, "found", found);
-        return found ? new URL("jar:" + sampleUrl(vm) + "!/" + path) : null;
+        List<URL> all = resourceUrls(vm, path);
+        return all.isEmpty() ? null : all.get(0);
+    }
+
+    /**
+     * The {@code jar:} URLs of a resource, one per archive that has it: the sample's first,
+     * then each class-path archive's, as {@code getResources} lists them on a real JVM.
+     */
+    static List<URL> resourceUrls(VirtualMachine vm, String path) throws java.net.MalformedURLException {
+        List<URL> urls = new ArrayList<>();
+        for (dev.javabyte.model.ClassRepository.ResourceCopy copy : vm.classes.resourceCopies(path)) {
+            urls.add(new URL("jar:" + dev.javabyte.env.SimLoaderSupport.archiveUrl(vm, copy.source()) + "!/" + path));
+        }
+        vm.events.addOnce("resource-url:" + path, "resource", "locate", "name", path, "found", !urls.isEmpty());
+        return urls;
     }
 
     private static URL sampleUrl(VirtualMachine vm) throws java.net.MalformedURLException {

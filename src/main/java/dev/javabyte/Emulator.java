@@ -107,9 +107,12 @@ public final class Emulator {
             Manifest manifest = loadSample(vm.classes, samplePath, sampleBytes, "sample");
             for (String extra : config.classpath) {
                 Path extraPath = Path.of(extra);
+                // Known to the sample by its file name only, never by its path on this machine.
+                vm.classes.addingFrom(extraPath.getFileName().toString());
                 loadSample(vm.classes, extraPath, Files.isDirectory(extraPath) ? new byte[0] : Files.readAllBytes(extraPath),
                         "classpath");
             }
+            vm.classes.addingFrom(null);
             vm.env.initialise(samplePath.getFileName().toString(), sampleBytes);
 
             String mainClass = manifest == null ? null : manifest.getMainAttributes().getValue("Main-Class");

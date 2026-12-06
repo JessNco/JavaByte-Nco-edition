@@ -206,9 +206,7 @@ final class NetworkStubs {
             }
             case "jar": {
                 // jar:<archive-url>!/<entry>. Entries of the sample itself are served from the repository.
-                String spec = url.getPath();
-                int bang = spec.indexOf("!/");
-                byte[] data = bang < 0 ? null : vm.classes.resource(spec.substring(bang + 2));
+                byte[] data = dev.javabyte.env.SimLoaderSupport.resourceAt(vm, url.getPath());
                 if (data == null) {
                     throw new FileNotFoundException(url.toString());
                 }

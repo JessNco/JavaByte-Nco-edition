@@ -1,11 +1,13 @@
 package dev.javabyte.env;
 
 import dev.javabyte.shell.ShellInstance;
+import dev.javabyte.model.ClassRepository;
 import dev.javabyte.vm.VirtualMachine;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
@@ -43,27 +45,84 @@ public final class SimLoaderSupport {
      * @param vm the run the loader belongs to; null answers nothing
      */
     public static URL resource(VirtualMachine vm, String name) {
-        String path = strip(name);
-        if (vm == null || path == null || vm.classes.resource(path) == null) {
-            return null;
-        }
-        try {
-            URL sample = fileUrl(vm, vm.env.samplePath());
-            return new URL(null, "jar:" + sample.toExternalForm() + "!/" + path, new SimURLStreamHandler("jar", refused -> {
-                if (VirtualMachine.current() == vm) {
-                    vm.events.addOnce("url-open:" + refused.toExternalForm(), "policy", "blocked",
-                            "kind", "url-open-by-jdk", "member", refused.toExternalForm());
-                }
-            }));
-        } catch (MalformedURLException e) {
-            return null;
-        }
+        List<URL> all = resourceList(vm, name);
+        return all.isEmpty() ? null : all.get(0);
     }
 
-    /** Every URL for a resource: the one from {@link #resource}, or none. */
+    /**
+     * Every URL for a resource, one per archive that has a file at that path: the sample's
+     * first, then the class path's in order, as a real loader's {@code getResources} lists
+     * them. Each jar brings its own service files and manifest under the same path, and
+     * libraries that enumerate them must see them all.
+     */
     public static Enumeration<URL> resources(VirtualMachine vm, String name) {
-        URL url = resource(vm, name);
-        return Collections.enumeration(url == null ? List.of() : List.of(url));
+        return Collections.enumeration(resourceList(vm, name));
+    }
+
+    private static List<URL> resourceList(VirtualMachine vm, String name) {
+        String path = strip(name);
+        if (vm == null || path == null) {
+            return List.of();
+        }
+        List<URL> urls = new ArrayList<>();
+        for (ClassRepository.ResourceCopy copy : vm.classes.resourceCopies(path)) {
+            try {
+                urls.add(new URL(null, "jar:" + archiveUrl(vm, copy.source()) + "!/" + path, new SimURLStreamHandler("jar", refused -> {
+                    if (VirtualMachine.current() == vm) {
+                        vm.events.addOnce("url-open:" + refused.toExternalForm(), "policy", "blocked",
+                                "kind", "url-open-by-jdk", "member", refused.toExternalForm());
+                    }
+                })));
+            } catch (MalformedURLException e) {
+                // An archive URL that cannot be written down names nothing the sample could open.
+            }
+        }
+        return urls;
+    }
+
+    /**
+     * The URL of the archive a resource copy came from, as the sample sees it: the sample's own
+     * path on the virtual disk, a class-path archive as a file beside the sample (its real
+     * path is the analysis machine's and is never shown), or the URL a loader fetched it from.
+     *
+     * @param source {@link ClassRepository.ResourceCopy#source}
+     */
+    public static String archiveUrl(VirtualMachine vm, String source) throws MalformedURLException {
+        if (source == null) {
+            return fileUrl(vm, vm.env.samplePath()).toExternalForm();
+        }
+        if (source.contains(":/")) {
+            return source;
+        }
+        String directory = vm.env.files.parent(vm.env.files.absolute(vm.env.samplePath()));
+        return fileUrl(vm, vm.env.files.join(directory, source)).toExternalForm();
+    }
+
+    /**
+     * The bytes behind a {@code jar:} URL made by {@link #resources}: the copy from the archive
+     * the URL names. A URL naming some other archive is answered from the first copy, as every
+     * such URL was before the copies were told apart.
+     *
+     * @param spec the URL's path: {@code <archive-url>!/<entry>}
+     * @return null if no archive has the entry
+     */
+    public static byte[] resourceAt(VirtualMachine vm, String spec) {
+        int bang = spec.indexOf("!/");
+        if (bang < 0) {
+            return null;
+        }
+        String archive = spec.substring(0, bang);
+        List<ClassRepository.ResourceCopy> copies = vm.classes.resourceCopies(spec.substring(bang + 2));
+        for (ClassRepository.ResourceCopy copy : copies) {
+            try {
+                if (archiveUrl(vm, copy.source()).equals(archive)) {
+                    return copy.data();
+                }
+            } catch (MalformedURLException e) {
+                // Not this one.
+            }
+        }
+        return copies.isEmpty() ? null : copies.get(0).data();
     }
 
     /** The bytes of a resource in the sample's archive, as a stream; null if there is none. */

@@ -48,4 +48,37 @@ class ServiceLookupTest {
                 Fixtures.events(report, "class", "service-loader").get(0).data().get("providers"));
         assertEquals(0, report.events().byCategory("gap").size());
     }
+
+    /**
+     * A library that enumerates a file on the class path itself gets one URL for each jar that
+     * has it, the sample's first, and each URL opens its own jar's copy. The class-path jar is
+     * named by its file name; where it is on the analysis machine is not shown.
+     */
+    @Test
+    void everyCopyOfAResourceIsListedAndOpensItsOwnContent() throws Exception {
+        String path = "META-INF/plugins.list";
+        Path sample = Fixtures.jar(Files.createDirectories(temp.resolve("sample")), Map.of(path, providers("from the sample")),
+                dev.javabyte.guest.sim.ResourceLister.class);
+        Path library = Fixtures.jar(Files.createDirectories(temp.resolve("library")), Map.of(path, providers("from the library")),
+                ExtraBackend.class);
+        EmulatorConfig config = Fixtures.config(sample);
+        config.classpath.add(library.toString());
+
+        Report report = Fixtures.run(config);
+
+        assertTrue(report.hasOutcome("completed"), Fixtures.outcomes(report));
+        assertEquals(java.util.List.of(
+                "copy 1 in resourcelister.jar: from the sample",
+                "copy 2 in extrabackend.jar: from the library",
+                "copies 2",
+                "first is the sample's: true",
+                "thread loader 2 system 2"), Fixtures.stdout(report).stream().filter(line -> !line.startsWith("url ")).toList());
+        // What the sample is told about the library is a file beside the sample, not where the
+        // analyst keeps it.
+        assertEquals(java.util.List.of(
+                "url jar:file:/C:/Users/admin/Downloads/resourcelister.jar!/META-INF/plugins.list",
+                "url jar:file:/C:/Users/admin/Downloads/extrabackend.jar!/META-INF/plugins.list"),
+                Fixtures.stdout(report).stream().filter(line -> line.startsWith("url ")).toList());
+        assertEquals(0, report.events().byCategory("gap").size());
+    }
 }

@@ -173,11 +173,14 @@ Notable changes, newest first. The report's JSON layout has its own version,
   library that finds its back end this way failed to initialise: SLF4J 1.8 and later went into
   its failed state ("org.slf4j.LoggerFactory in failed state") and took the sample's entry point
   down with the first logger. Providers now come from the sample's
-  `META-INF/services/<service>` files and are built by the interpreter; a provider that is
-  missing or fails gives the sample a `ServiceConfigurationError`, as a real JVM does, and with
-  none SLF4J falls back to its no-operation logger. Only classes of the sample or its class
-  path can be providers. The new event `class.service-loader` names the service and the
-  providers found. Where the sample and a class-path jar both have a file for one service, only
+  `META-INF/services/<service>` files and are built by the interpreter. Each is checked as a
+  real loader checks it before any of its code runs (it exists, is a subtype of the service, is
+  public and has a public no-argument constructor), and a failed check or a failing
+  constructor gives the sample a `ServiceConfigurationError` with the JDK's message and cause;
+  with no provider, SLF4J falls back to its no-operation logger. Only classes of the sample or
+  its class path can be providers: a JDK class named in a service file is passed over, as a
+  real loader passes over a class of a named module. The new event `class.service-loader`
+  names the service and the providers found, once per service and provider list. Where the sample and a class-path jar both have a file for one service, only
   the sample's is read.
 - `ReferenceQueue.remove` waits in virtual time instead of being refused. A cleaner thread
   (JNA's, among others) that polls its queue with a timeout got `null` at once, so its loop ran

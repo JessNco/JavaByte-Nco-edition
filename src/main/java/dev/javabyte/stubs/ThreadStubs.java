@@ -570,7 +570,6 @@ final class ThreadStubs {
         });
     }
 
-    /** A timeout given as a {@code long} at {@code index} and a {@code TimeUnit} after it, in nanoseconds. */
     /**
      * {@code ReferenceQueue.remove}: the wait of cleaner threads (JNA's, Netty's, a sample's own).
      *
@@ -601,6 +600,7 @@ final class ThreadStubs {
         });
     }
 
+    /** A timeout given as a {@code long} at {@code index} and a {@code TimeUnit} after it, in nanoseconds. */
     private static long nanos(CallContext ctx, int index) {
         return ((TimeUnit) ctx.arg(index + 1)).toNanos((Long) ctx.arg(index));
     }

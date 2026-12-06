@@ -24,15 +24,41 @@ public final class LoggerLookup {
         }
     }
 
+    /** The sample's own exception class, thrown by a provider; it must arrive as the cause. */
+    public static final class BackendFailure extends RuntimeException {
+        public BackendFailure(String message) {
+            super(message);
+        }
+    }
+
     /** A provider whose constructor fails; the lookup must report it and go on. */
     public static final class BrokenBackend implements Backend {
         public BrokenBackend() {
-            throw new IllegalStateException("broken backend");
+            throw new BackendFailure("broken backend");
         }
 
         @Override
         public String name() {
             return "broken";
+        }
+    }
+
+    /** Listed as a provider but not a back end: a real loader refuses it without building it. */
+    public static final class NotABackend {
+        public NotABackend() {
+            System.out.println("NotABackend constructed");
+        }
+    }
+
+    /** Neither the class nor its constructor is public: refused without being built. */
+    static final class HiddenBackend implements Backend {
+        private HiddenBackend() {
+            System.out.println("HiddenBackend constructed");
+        }
+
+        @Override
+        public String name() {
+            return "hidden";
         }
     }
 
@@ -50,7 +76,9 @@ public final class LoggerLookup {
                         chosen = backend;
                     }
                 } catch (ServiceConfigurationError e) {
-                    System.out.println("skipped: " + e.getMessage());
+                    Throwable cause = e.getCause();
+                    System.out.println("skipped: " + e.getMessage()
+                            + (cause == null ? "" : " (cause " + cause.getClass().getSimpleName() + ": " + cause.getMessage() + ")"));
                 }
             }
             if (chosen == null) {
@@ -63,7 +91,16 @@ public final class LoggerLookup {
 
     public static void main(String[] args) {
         System.out.println("logger back end: " + Factory.BACKEND.name());
-        System.out.println("providers listed: " + ServiceLoader.load(Backend.class).stream().count());
+        try {
+            ServiceLoader.load(Backend.class).stream()
+                    .forEach(provider -> System.out.println("stream type: " + provider.type().getSimpleName()));
+        } catch (ServiceConfigurationError e) {
+            System.out.println("stream stopped: " + e.getMessage());
+        }
+        // A library may look up on every call; the report needs it only once.
+        for (int i = 0; i < 50; i++) {
+            ServiceLoader.load(Backend.class);
+        }
         System.out.println("installed: " + ServiceLoader.loadInstalled(Backend.class).findFirst().isPresent());
     }
 }

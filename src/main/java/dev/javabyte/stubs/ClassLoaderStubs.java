@@ -168,10 +168,10 @@ final class ClassLoaderStubs {
         for (int i = 0; i < ctx.argCount(); i++) {
             Object arg = ctx.arg(i);
             if (arg instanceof GuestClass guest) {
-                return new SimServiceLoader(vm, guest.dottedName(), search);
+                return new SimServiceLoader(vm, guest, search);
             }
             if (arg instanceof Class<?> cls) {
-                return new SimServiceLoader(vm, cls.getName(), search);
+                return new SimServiceLoader(vm, cls, search);
             }
         }
         throw ctx.raise(new NullPointerException("service interface is null"));

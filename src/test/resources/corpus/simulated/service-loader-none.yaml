@@ -6,5 +6,6 @@ stages:
     expect:
       outcomes: [completed]
       forbidOutcomes: [uncaught-exception]
-      stdout: ['^no back end found, using no-op$', '^logger back end: no-op$', '^providers listed: 0$']
+      stdout: ['^no back end found, using no-op$', '^logger back end: no-op$', '^installed: false$']
+      notPrinted: ['^stream']
       maxGaps: 0

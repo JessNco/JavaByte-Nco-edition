@@ -1,4 +1,4 @@
-description: A library that finds its back end through ServiceLoader (as SLF4J 2 does in a static initialiser) gets the providers listed in the sample's META-INF/services file, built by the interpreter; a provider that fails is reported to the sample as on a real JVM.
+description: A library that finds its back end through ServiceLoader (as SLF4J 2 does in a static initialiser) gets the providers listed in the sample's META-INF/services file, built by the interpreter. Providers are checked as a real loader checks them, before any of their code runs, and every line printed is what a real JVM prints for the same jar.
 techniques: [service-loader, static-initialiser, logging-library]
 fixture: dev.javabyte.guest.sim.LoggerLookup
 resources:
@@ -6,17 +6,28 @@ resources:
     # comments and blank lines are ignored
 
     dev.javabyte.guest.sim.LoggerLookup$BrokenBackend
+    dev.javabyte.guest.sim.LoggerLookup$NotABackend
+    dev.javabyte.guest.sim.LoggerLookup$HiddenBackend
+    java.util.Timer
+    no.such.Clazz
     dev.javabyte.guest.sim.LoggerLookup$PlainBackend
 stages:
   - name: run
     expect:
       outcomes: [completed]
       stdout:
-        - '^skipped: dev\.javabyte\.guest\.sim\.LoggerLookup\$Backend: Provider dev\.javabyte\.guest\.sim\.LoggerLookup\$BrokenBackend could not be instantiated$'
+        - '^skipped: dev\.javabyte\.guest\.sim\.LoggerLookup\$Backend: Provider dev\.javabyte\.guest\.sim\.LoggerLookup\$BrokenBackend could not be instantiated \(cause BackendFailure: broken backend\)$'
+        - '^skipped: dev\.javabyte\.guest\.sim\.LoggerLookup\$Backend: dev\.javabyte\.guest\.sim\.LoggerLookup\$NotABackend not a subtype$'
+        - '^skipped: dev\.javabyte\.guest\.sim\.LoggerLookup\$Backend: dev\.javabyte\.guest\.sim\.LoggerLookup\$HiddenBackend Unable to get public no-arg constructor \(cause NoSuchMethodException: dev\.javabyte\.guest\.sim\.LoggerLookup\$HiddenBackend\.<init>\(\)\)$'
+        - '^skipped: dev\.javabyte\.guest\.sim\.LoggerLookup\$Backend: Provider no\.such\.Clazz not found$'
         - '^logger back end: plain$'
-        - '^providers listed: 2$'
+        - '^stream type: BrokenBackend$'
+        - '^stream stopped: dev\.javabyte\.guest\.sim\.LoggerLookup\$Backend: dev\.javabyte\.guest\.sim\.LoggerLookup\$NotABackend not a subtype$'
         - '^installed: false$'
+      notPrinted:
+        - 'constructed$'
+        - 'Timer'
       events:
-        - {category: class, action: service-loader, where: {service: 'LoggerLookup\$Backend', providers: 'BrokenBackend,.*PlainBackend'}}
+        - {category: class, action: service-loader, where: {service: 'LoggerLookup\$Backend', providers: 'BrokenBackend,.*PlainBackend'}, max: 1, because: 'repeated lookups of one service are recorded once'}
       absent:
         - {category: policy, action: blocked, where: {member: ServiceLoader}, because: 'ServiceLoader is simulated, not refused'}

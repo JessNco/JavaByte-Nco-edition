@@ -38,6 +38,12 @@ public final class ClassRepository {
     private final Map<String, String> classOrigins = new LinkedHashMap<>();
     private final Map<String, GuestClass> loaded = new LinkedHashMap<>();
     private final Map<String, byte[]> resources = new LinkedHashMap<>();
+    /**
+     * Every copy of each {@code META-INF/services/} file, in class-path order. {@link #resources}
+     * keeps the first file at a path, as a class loader's {@code getResource} does; a service
+     * lookup reads them all, since each jar lists its own providers under the same path.
+     */
+    private final Map<String, List<byte[]>> serviceFiles = new LinkedHashMap<>();
     private final List<String> unparseable = new ArrayList<>();
     private BiConsumer<GuestClass, String> onLoad = (cls, origin) -> {};
     private java.util.function.Predicate<String> missingClassResolver = name -> false;
@@ -97,7 +103,7 @@ public final class ClassRepository {
                     addClassBytes(name.substring(0, name.length() - ".class".length()), data, origin);
                 }
                 // Classes are also kept as resources: loaders read their own .class files as data.
-                resources.putIfAbsent(name, data);
+                putResource(name, data);
                 entriesRead++;
                 if (name.equalsIgnoreCase("META-INF/MANIFEST.MF")) {
                     manifest = readManifest(data);
@@ -142,7 +148,26 @@ public final class ClassRepository {
     }
 
     public void addResource(String path, byte[] data) {
+        putResource(path, data);
+    }
+
+    private void putResource(String path, byte[] data) {
         resources.putIfAbsent(path, data);
+        if (path.startsWith(SERVICES)) {
+            serviceFiles.computeIfAbsent(path, unused -> new ArrayList<>()).add(data);
+        }
+    }
+
+    private static final String SERVICES = "META-INF/services/";
+
+    /**
+     * The provider files for a service from the sample and every class-path archive, the
+     * sample's first; empty if none names the service.
+     *
+     * @param service binary name of the service type, which is the file's name
+     */
+    public List<byte[]> serviceFiles(String service) {
+        return serviceFiles.getOrDefault(SERVICES + service, List.of());
     }
 
     /** Returns the interpreted class with this internal name, or null if it is not a guest class. */

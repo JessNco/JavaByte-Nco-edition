@@ -185,8 +185,17 @@ Notable changes, newest first. The report's JSON layout has its own version,
   with no provider, SLF4J falls back to its no-operation logger. Only classes of the sample or
   its class path can be providers: a JDK class named in a service file is passed over, as a
   real loader passes over a class of a named module. The new event `class.service-loader`
-  names the service and the providers found, once per service and provider list. Where the sample and a class-path jar both have a file for one service, only
-  the sample's is read.
+  names the service and the providers found, once per service and provider list. The files
+  of the sample and of every class-path jar are read, the sample's first, so a back end that
+  ships in its own jar is found.
+- A library that tests for an optional class by catching `NoClassDefFoundError` gets that
+  error, as on a real JVM, instead of a placeholder. SLF4J 1.7 looks for its binder
+  (`org.slf4j.impl.StaticLoggerBinder`) this way: with the placeholder it failed to
+  initialise, and now it prints its "no binder" warning and uses the no-operation logger.
+  This applies only where the method making the reference has a handler for
+  `NoClassDefFoundError` or `LinkageError` around it; everywhere else a missing class is a
+  placeholder and a `gap.missing-class`, as before. The new event `class.absent` names the
+  class and the method that was prepared for it.
 - `ReferenceQueue.remove` waits in virtual time instead of being refused. A cleaner thread
   (JNA's, among others) that polls its queue with a timeout got `null` at once, so its loop ran
   without time passing until the wall-clock limit ended the whole run. The timed form now counts

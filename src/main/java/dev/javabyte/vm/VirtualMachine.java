@@ -260,6 +260,33 @@ public final class VirtualMachine {
         }
     }
 
+    /**
+     * The method that is prepared for a class being absent, if the guest code running now is:
+     * it has a handler for {@code NoClassDefFoundError} (or {@code LinkageError}) around the
+     * instruction it is executing. Null otherwise.
+     *
+     * <p>A class that is nowhere is normally answered with a placeholder, so that a sample whose
+     * library the analyst lacks still runs. But code written like this is asking the question
+     * "is this class here?", and the answer it needs is the error: SLF4J 1.7 finds out that no
+     * logging back end is installed this way, and with a placeholder it fails instead of
+     * falling back. A handler for {@code Throwable} or {@code Error} does not count; obfuscators
+     * wrap everything in those, and they say nothing about what the code expects.
+     */
+    public GuestMethod preparedForMissingClass() {
+        List<Frame> frames = currentStack();
+        if (frames.isEmpty()) {
+            return null;
+        }
+        Frame frame = frames.get(frames.size() - 1);
+        for (GuestMethod.Handler handler : frame.method.handlers) {
+            if (frame.pc >= handler.start() && frame.pc < handler.end()
+                    && ("java/lang/NoClassDefFoundError".equals(handler.type()) || "java/lang/LinkageError".equals(handler.type()))) {
+                return frame.method;
+            }
+        }
+        return null;
+    }
+
     /** The call stack of the guest thread that currently holds the baton. */
     List<Frame> currentStack() {
         return scheduler.frames();

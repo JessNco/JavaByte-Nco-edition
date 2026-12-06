@@ -19,6 +19,12 @@ on:
         type: boolean
         default: false
 
+# A newer commit on the same branch or pull request replaces the run of the older one. Runs on
+# main are left to finish: they save the caches every other branch starts from.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions:
   contents: read
 
@@ -261,11 +267,13 @@ jobs:
           Get-Content "$env:RUNNER_TEMP\check2.txt"
           if (-not (Select-String -Path "$env:RUNNER_TEMP\check2.txt" -Pattern 'Network isolation for analyses: available.' -Quiet)) { throw "the app does not find AppContainer isolation" }
 
-          # Network: the same request outside and inside the AppContainer.
+          # Network: the same request outside and inside the AppContainer. It has to leave the
+          # machine, since an AppContainer cannot reach the machine's own addresses whatever it is
+          # allowed; it goes to this platform, so that no workflow contacts an unrelated site.
           $curl = "$env:SystemRoot\System32\curl.exe"
-          & $curl -s -m 20 -o NUL https://example.com
+          & $curl -s -m 20 -o NUL https://github.com
           if ($LASTEXITCODE -ne 0) { throw "the runner itself has no network ($LASTEXITCODE); the test would prove nothing" }
-          & $helper appcontainer -- $curl -s -m 20 -o NUL https://example.com
+          & $helper appcontainer -- $curl -s -m 20 -o NUL https://github.com
           Write-Host "curl inside the AppContainer ended with $LASTEXITCODE"
           if ($LASTEXITCODE -eq 0) { throw "a program in the AppContainer reached the network" }
 

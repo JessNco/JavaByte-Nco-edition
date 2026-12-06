@@ -99,11 +99,6 @@ public final class SimServiceLoader implements StandIn, Iterable<Object> {
     }
 
     /**
-     * The provider class at {@code index}, after the checks a real loader makes before it runs
-     * any of the provider's code. Only interpreted classes pass, so nothing of the host is ever
-     * constructed from a service file.
-     */
-    /**
      * The first position from {@code index} on that names something other than a JDK class. A
      * real loader passes over a class of a named module, which every JDK class is, without a
      * word; only a class of the sample can be a provider found through a service file.
@@ -119,6 +114,11 @@ public final class SimServiceLoader implements StandIn, Iterable<Object> {
         return index;
     }
 
+    /**
+     * The provider class at {@code index}, after the checks a real loader makes before it runs
+     * any of the provider's code. Only interpreted classes pass, so nothing of the host is ever
+     * constructed from a service file.
+     */
     private GuestClass checked(int index) {
         String name = names.get(index);
         // Reached only through skipJdkClasses, so a name that is not the sample's is missing.

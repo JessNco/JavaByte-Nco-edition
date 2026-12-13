@@ -11,7 +11,7 @@ stages:
         - '^long seed 1a0ff5ed4649e36d$'
         - '^late seed gives the password key: false$'
       events:
-        - {category: crypto, action: random-seed, where: {seed: '^7333637265742d70617373$', outputFollowsFromSeed: 'true'}, because: the seed is the password}
+        - {category: crypto, action: random-seed, where: {algorithm: '^SHA1PRNG$', seed: '^7333637265742d70617373$', outputFollowsFromSeed: 'true'}, because: the seed is the password}
         - {category: crypto, action: random-seed, where: {seed: '^7333637265742d70617373$', outputFollowsFromSeed: 'false'}}
         - {category: crypto, action: cipher-init, where: {key: '^9c6da8319cd9e3929b670db20015a0cf$'}}
       maxGaps: 0

@@ -9,10 +9,11 @@ stages:
           - {url: '/upload$', status: 201}
     expect:
       outcomes: [completed]
-      stdout: ['^connected: Already connected$', '^upload 201$', '^done$']
+      stdout: ['^connected: Already connected$', '^upload 201$', '^late header: Already connected$', '^done$']
       events:
         - {category: net, action: http, where: {method: POST, url: '/upload$', requestBodyPreview: 'BODY-AFTER-CONNECT stolen=data', responseStatus: '201'}, min: 1, max: 1}
         - {category: net, action: http, where: {url: '/never$', requestBodyPreview: NEVER-SENT, result: 'connected, request never sent'}, min: 1, max: 1}
+        - {category: net, action: http, where: {url: '/stream$', requestBodyPreview: STREAMED, result: 'connected, request sent, response never read'}, min: 1, max: 1, because: 'a streaming body leaves as it is written, connect() or not'}
       artifacts: ['network/http-request-\d+\.bin$']
       maxGaps: 0
   - name: offline

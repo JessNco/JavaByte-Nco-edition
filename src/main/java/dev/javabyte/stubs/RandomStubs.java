@@ -48,28 +48,24 @@ final class RandomStubs {
         stubs.on("java/util/Random", "<init>", "()V", ctx -> new Random(master.nextLong()));
 
         String secure = "java/security/SecureRandom";
-        // What the sample seeds a generator with is often a password it derives a key from.
-        BiConsumer<byte[], Boolean> onSeed = (bytes, fixesStream) -> {
-            int max = vm.config.trace.previewLength;
-            vm.events.addOnce("seed:" + fixesStream + VirtualMachine.sha256(bytes), "crypto", "random-seed", "algorithm", "SHA1PRNG",
-                    "size", bytes.length,
-                    "seed", HexFormat.of().formatHex(bytes, 0, Math.min(bytes.length, max))
-                            + (bytes.length > max ? "...(" + bytes.length + " bytes)" : ""),
-                    "outputFollowsFromSeed", fixesStream);
-        };
         // Without an algorithm name a real JVM gives a SHA1PRNG only on Windows with Java 8;
         // elsewhere the default generator mixes a seed into the system's entropy.
-        boolean defaultIsSha1 = vm.env.windows && vm.env.properties.getProperty("java.specification.version", "1.8").startsWith("1.");
+        boolean java8 = vm.env.properties.getProperty("java.specification.version", "1.8").startsWith("1.");
+        boolean defaultIsSha1 = vm.env.windows && java8;
+        String defaultName = defaultIsSha1 ? "SHA1PRNG" : vm.env.windows ? "DRBG" : "NativePRNG";
         stubs.on(secure, "<init>", ctx -> {
-            SimSecureRandom random = new SimSecureRandom(master.nextLong(), defaultIsSha1, onSeed);
+            SimSecureRandom random = new SimSecureRandom(master.nextLong(), defaultName, defaultIsSha1, seedReporter(vm, defaultName));
             if (ctx.argCount() == 1 && ctx.arg(0) instanceof byte[] given) {
                 random.setSeed(given);
             }
             return random;
         });
-        stubs.on(secure, "getInstance", ctx -> new SimSecureRandom(master.nextLong(),
-                ctx.arg(0) instanceof String algorithm && algorithm.equalsIgnoreCase("SHA1PRNG"), onSeed));
-        stubs.on(secure, "getInstanceStrong", ctx -> new SimSecureRandom(master.nextLong(), false, onSeed));
+        stubs.on(secure, "getInstance", ctx -> {
+            String name = ctx.arg(0) instanceof String asked ? asked : defaultName;
+            return new SimSecureRandom(master.nextLong(), name, name.equalsIgnoreCase("SHA1PRNG"), seedReporter(vm, name));
+        });
+        String strongName = vm.env.windows ? "Windows-PRNG" : "NativePRNGBlocking";
+        stubs.on(secure, "getInstanceStrong", ctx -> new SimSecureRandom(master.nextLong(), strongName, false, seedReporter(vm, strongName)));
         stubs.on(secure, "getSeed", ctx -> {
             byte[] bytes = new byte[ctx.intArg(0)];
             master.nextBytes(bytes);
@@ -84,6 +80,18 @@ final class RandomStubs {
         });
 
         installThreadLocalRandom(stubs, new Random(master.nextLong()));
+    }
+
+    /** Records each seed the sample gives a generator: it is often a password a key is then drawn from. */
+    private static BiConsumer<byte[], Boolean> seedReporter(VirtualMachine vm, String algorithm) {
+        return (bytes, fixesStream) -> {
+            int max = vm.config.trace.previewLength;
+            vm.events.addOnce("seed:" + algorithm + fixesStream + VirtualMachine.sha256(bytes), "crypto", "random-seed",
+                    "algorithm", algorithm, "size", bytes.length,
+                    "seed", HexFormat.of().formatHex(bytes, 0, Math.min(bytes.length, max))
+                            + (bytes.length > max ? "...(" + bytes.length + " bytes)" : ""),
+                    "outputFollowsFromSeed", fixesStream);
+        };
     }
 
     /**

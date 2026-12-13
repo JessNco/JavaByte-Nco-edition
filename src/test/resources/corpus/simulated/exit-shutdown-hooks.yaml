@@ -34,6 +34,17 @@ stages:
       absent:
         - {category: process, action: exec, where: {command: after-exit}}
       maxGaps: 0
+  - name: hook joins a running thread
+    config:
+      entryPoints: [{type: main, args: [join]}]
+    expect:
+      outcomes: [exit, completed]
+      stdout: ['^worker finished$', '^hook after join$', '^melt hook ran']
+      notPrinted: ['^unreachable']
+      absent:
+        - {category: thread, action: stopped, where: {reason: join}, because: 'a thread a hook waits for goes on running, as on a real JVM'}
+        - {category: process, action: exec, where: {command: after-exit}, because: 'the run ends with the last hook, long before the straggler wakes'}
+      maxGaps: 0
   - name: halt
     config:
       entryPoints: [{type: main, args: [halt]}]

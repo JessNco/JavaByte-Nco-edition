@@ -55,6 +55,27 @@ public final class ExitCleanup {
         });
         straggler.start();
 
+        if (args.length > 0 && args[0].equals("join")) {
+            // A hook that waits for a thread still at work when exit is called: the JVM lets
+            // that thread go on until the hooks are done.
+            Thread worker = new Thread(() -> {
+                try {
+                    Thread.sleep(50);
+                    System.out.println("worker finished");
+                } catch (InterruptedException e) {
+                    System.out.println("worker interrupted");
+                }
+            });
+            worker.start();
+            runtime.addShutdownHook(new Thread(() -> {
+                try {
+                    worker.join();
+                    System.out.println("hook after join");
+                } catch (InterruptedException e) {
+                    System.out.println("hook interrupted");
+                }
+            }));
+        }
         if (args.length > 0 && args[0].equals("halt")) {
             runtime.halt(4);
         }

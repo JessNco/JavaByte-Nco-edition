@@ -150,7 +150,9 @@ Useful single events:
 - `net.send`: `endpoint`, `preview`, `file`.
 - `net.http` with `result: connected, request never sent`: the sample called `connect()` and
   perhaps wrote a body, but never asked for the response, so a real JVM would not have sent
-  the request. The body it built is still shown.
+  the request. The body it built is still shown. `connected, request sent, response never
+  read` is the same in a streaming mode (`setFixedLengthStreamingMode`,
+  `setChunkedStreamingMode`), where the body does leave.
 - `system.exit`: `status`, and `via: Runtime.halt` for a halt. After `System.exit` the
   shutdown hooks run (the `(shutdown hooks)` entry in `runs[]`) and files marked with
   `deleteOnExit` are removed (`file.delete` with `via: deleteOnExit`); after a halt neither

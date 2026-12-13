@@ -181,7 +181,8 @@ Notable changes, newest first. The report's JSON layout has its own version,
   - `System.exit` runs the registered shutdown hooks, as the `(shutdown hooks)` run, and then
     removes files marked with `File.deleteOnExit` (`file.delete` with `via: deleteOnExit`).
     Self-deletion and relaunch code is often put there and was not seen. Threads still waiting
-    when exit is called do not run on. `Runtime.halt` skips both, and its `system.exit` event
+    when exit is called do not run on, unless a hook waits for one of them, and then only
+    until the hooks have finished. `Runtime.halt` skips both, and its `system.exit` event
     says `via: Runtime.halt`. An exit called inside a hook ends that hook only.
     `Runtime.removeShutdownHook` removes the hook and answers whether it was registered.
   - A `SHA1PRNG` seeded before anything is drawn from it gives the bytes a real JVM gives, so a
@@ -193,7 +194,13 @@ Notable changes, newest first. The report's JSON layout has its own version,
   - `HttpURLConnection.connect()` no longer sends the request. A body written after it is part
     of the `net.http` event and is saved under `network/`. A connection that is opened and
     never asked for its response is reported at the end of the run with
-    `result: connected, request never sent`.
+    `result: connected, request never sent`, or `connected, request sent, response never read`
+    when the sample chose a streaming mode, in which the body leaves as it is written.
+    `getOutputStream()` opens the connection as `connect()` does, and setting a request header
+    after either is refused with `IllegalStateException: Already connected`, as on a real JVM.
+  - `SecureRandom.getAlgorithm()` gives the name a real JVM gives (`NativePRNG` for
+    `new SecureRandom()` on the Linux profile, `DRBG` on Windows with Java 9 or later, the
+    name asked for after `getInstance`) where it always said `SHA1PRNG`.
 - An exception's causes and suppressed exceptions get a trace the sample may read, as its top
   already did. They kept the analysis JVM's own: the emulator's frames, the reflection
   machinery, and the module version of the real JDK (`21.0.x` beside an advertised `1.8.0`).

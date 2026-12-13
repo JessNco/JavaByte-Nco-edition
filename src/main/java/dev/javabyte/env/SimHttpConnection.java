@@ -48,12 +48,24 @@ public final class SimHttpConnection extends HttpsURLConnection {
         return "http".equalsIgnoreCase(url.getProtocol()) ? new Plain(url, network) : new SimHttpConnection(url, network);
     }
 
-    @Override public void connect() throws IOException { exchange.connect(() -> method, () -> fixedContentLengthLong >= 0 || fixedContentLength >= 0 || chunkLength > 0); }
+    /** Opens the connection without sending; asking for the output stream does this too, as on a real JVM. */
+    private void open() throws IOException {
+        exchange.connect(() -> method, () -> fixedContentLengthLong >= 0 || fixedContentLength >= 0 || chunkLength > 0);
+    }
+
+    /** Request headers are fixed once the connection is open; a real JVM refuses with these words. */
+    private void requireNotConnected() {
+        if (connected) {
+            throw new IllegalStateException("Already connected");
+        }
+    }
+
+    @Override public void connect() throws IOException { open(); }
     @Override public void disconnect() { }
     @Override public boolean usingProxy() { return false; }
-    @Override public OutputStream getOutputStream() { return exchange.requestBody; }
-    @Override public void setRequestProperty(String key, String value) { exchange.setRequestProperty(key, value); }
-    @Override public void addRequestProperty(String key, String value) { exchange.addRequestProperty(key, value); }
+    @Override public OutputStream getOutputStream() throws IOException { open(); return exchange.requestBody; }
+    @Override public void setRequestProperty(String key, String value) { requireNotConnected(); exchange.setRequestProperty(key, value); }
+    @Override public void addRequestProperty(String key, String value) { requireNotConnected(); exchange.addRequestProperty(key, value); }
     @Override public String getRequestProperty(String key) { return exchange.requestHeaders.get(key); }
     @Override public Map<String, List<String>> getRequestProperties() { return exchange.requestProperties(); }
     @Override public InputStream getInputStream() throws IOException { return exchange.inputStream(method); }
@@ -87,12 +99,24 @@ public final class SimHttpConnection extends HttpsURLConnection {
             this.exchange = new Exchange(url, network, () -> connected = true);
         }
 
-        @Override public void connect() throws IOException { exchange.connect(() -> method, () -> fixedContentLengthLong >= 0 || fixedContentLength >= 0 || chunkLength > 0); }
+        /** Opens the connection without sending; asking for the output stream does this too, as on a real JVM. */
+        private void open() throws IOException {
+            exchange.connect(() -> method, () -> fixedContentLengthLong >= 0 || fixedContentLength >= 0 || chunkLength > 0);
+        }
+
+        /** Request headers are fixed once the connection is open; a real JVM refuses with these words. */
+        private void requireNotConnected() {
+            if (connected) {
+                throw new IllegalStateException("Already connected");
+            }
+        }
+
+        @Override public void connect() throws IOException { open(); }
         @Override public void disconnect() { }
         @Override public boolean usingProxy() { return false; }
-        @Override public OutputStream getOutputStream() { return exchange.requestBody; }
-        @Override public void setRequestProperty(String key, String value) { exchange.setRequestProperty(key, value); }
-        @Override public void addRequestProperty(String key, String value) { exchange.addRequestProperty(key, value); }
+        @Override public OutputStream getOutputStream() throws IOException { open(); return exchange.requestBody; }
+        @Override public void setRequestProperty(String key, String value) { requireNotConnected(); exchange.setRequestProperty(key, value); }
+        @Override public void addRequestProperty(String key, String value) { requireNotConnected(); exchange.addRequestProperty(key, value); }
         @Override public String getRequestProperty(String key) { return exchange.requestHeaders.get(key); }
         @Override public Map<String, List<String>> getRequestProperties() { return exchange.requestProperties(); }
         @Override public InputStream getInputStream() throws IOException { return exchange.inputStream(method); }

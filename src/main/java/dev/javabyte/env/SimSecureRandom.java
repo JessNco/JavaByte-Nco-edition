@@ -29,6 +29,7 @@ public final class SimSecureRandom extends SecureRandom {
     private final Random source;
     /** Whether a real JVM's object of this kind is a {@code SHA1PRNG}, whose seed fixes its stream. */
     private final boolean seedFixesStream;
+    private final String algorithm;
     /** Told of each seed the sample gives, and whether the stream now follows from it alone. */
     private final transient BiConsumer<byte[], Boolean> onSeed;
     /** The JDK's {@code SHA1PRNG}, once the sample has seeded this object before drawing from it. */
@@ -38,15 +39,17 @@ public final class SimSecureRandom extends SecureRandom {
 
     /** A generator that ignores the sample's seeds, as one fed by a real JVM's entropy in effect does. */
     public SimSecureRandom(long seed) {
-        this(seed, false, null);
+        this(seed, "SHA1PRNG", false, null);
     }
 
     /**
+     * @param algorithm       the algorithm name a real JVM's object would report
      * @param seedFixesStream true where a real JVM would give a {@code SHA1PRNG}
      * @param onSeed          called with each seed the sample sets and whether the output now follows from it; may be null
      */
-    public SimSecureRandom(long seed, boolean seedFixesStream, BiConsumer<byte[], Boolean> onSeed) {
+    public SimSecureRandom(long seed, String algorithm, boolean seedFixesStream, BiConsumer<byte[], Boolean> onSeed) {
         this.source = new Random(seed);
+        this.algorithm = algorithm;
         this.seedFixesStream = seedFixesStream;
         this.onSeed = onSeed;
     }
@@ -105,11 +108,11 @@ public final class SimSecureRandom extends SecureRandom {
 
     @Override
     public String getAlgorithm() {
-        return "SHA1PRNG";
+        return algorithm;
     }
 
     @Override
     public String toString() {
-        return "SHA1PRNG";
+        return algorithm;
     }
 }

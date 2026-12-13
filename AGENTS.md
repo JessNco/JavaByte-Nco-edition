@@ -133,6 +133,10 @@ Useful single events:
   (hex). A password-based key, such as PBKDF2, with everything needed to derive it again. When
   the password is not plain text (obfuscators build them from arbitrary values),
   `passwordUtf16` gives its characters exactly, as hex.
+- `crypto.random-seed`: `algorithm`, `size`, `seed` (hex), `outputFollowsFromSeed`. The sample
+  seeded a `SecureRandom`. With `outputFollowsFromSeed: true` (a `SHA1PRNG` seeded before
+  use) the generator's bytes are those of a real JVM, and the seed is usually a password a
+  key is then drawn from.
 - `crypto.digest`: `algorithm`, `size`, `input`, `output` (hex). What was hashed, all updates
   together. Keys are often the hash of a text the sample holds.
 - `crypto.mac`: `algorithm`, `key` (hex), `size`, `input`, `output` (hex).
@@ -144,6 +148,15 @@ Useful single events:
   characters or bytes, marked `...(N chars)` or `...(N bytes)`. Raise it to see more.
 - `class.define`: `name`, `via`, `sha256`, `size`.
 - `net.send`: `endpoint`, `preview`, `file`.
+- `net.http` with `result: connected, request never sent`: the sample called `connect()` and
+  perhaps wrote a body, but never asked for the response, so a real JVM would not have sent
+  the request. The body it built is still shown. `connected, request sent, response never
+  read` is the same in a streaming mode (`setFixedLengthStreamingMode`,
+  `setChunkedStreamingMode`), where the body does leave.
+- `system.exit`: `status`, and `via: Runtime.halt` for a halt. After `System.exit` the
+  shutdown hooks run (the `(shutdown hooks)` entry in `runs[]`) and files marked with
+  `deleteOnExit` are removed (`file.delete` with `via: deleteOnExit`); after a halt neither
+  happens, as on a real JVM.
 - `native.load-library`: `library`, `format`, `binding` (how it attaches to Java), `sha256`, `file`.
 - `native.call`: `method`, `firstArguments`, `implementedBy`. The call was not executed.
 - With the native bridge: `native.api` (Windows API calls made by native code),

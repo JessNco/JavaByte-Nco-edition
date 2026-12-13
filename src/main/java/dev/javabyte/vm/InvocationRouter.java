@@ -419,13 +419,13 @@ public final class InvocationRouter {
         if (receiver instanceof PhantomObject phantom) {
             vm.events.addOnce(phantom.type + name + desc, "policy", "phantom-call",
                     "method", phantom.type + '.' + name + desc);
-            return neutralResult(desc);
+            return placeholderResult(desc);
         }
         if (receiver instanceof PlainObject plain) {
             // The method belongs to a superclass the sample expects but which is not available.
             vm.events.addOnce(owner + name + desc, "gap", "phantom-superclass-call",
                     "class", plain.javabyte$state().type.name, "method", owner + '.' + name + desc);
-            return neutralResult(desc);
+            return placeholderResult(desc);
         }
         if (isMirror(receiver) && !"java/lang/Object".equals(owner)) {
             return gap("unsupported operation on " + vm.types.nameOf(receiver) + ": " + name + desc, desc);
@@ -447,7 +447,7 @@ public final class InvocationRouter {
         if (vm.host.findClass(owner) == null) {
             missingClass(owner);
             vm.events.addOnce(owner + name + desc, "policy", "phantom-call", "method", owner + '.' + name + desc);
-            return neutralResult(desc);
+            return placeholderResult(desc);
         }
         if (byReceiver != null && byReceiver.denied()) {
             return blocked(byReceiver.stubOwner(), name, desc, "method");
@@ -720,6 +720,32 @@ public final class InvocationRouter {
     }
 
     /**
+     * The value a call into a class that is not there returns (a missing class, a placeholder
+     * object, a superclass the sample expects). As {@link #neutralResult}, except for arrays,
+     * which are never null. Such a call is most often a game enum's {@code values()}, and a
+     * real game hands back its constants; code loops over them, reads their length, or builds
+     * the table javac makes for a {@code switch} on the enum, sized by {@code values().length}
+     * and indexed by {@code ordinal()}. Null stops all of that where a real run never stops.
+     * An array of a type that is itself unavailable gets one placeholder element: a loop runs
+     * once and is reported, and {@code ordinal()} on a placeholder (0) stays in bounds. Any
+     * other array is empty. Calls that policy refuses keep null, which is what many JDK
+     * methods return on failure.
+     */
+    private Object placeholderResult(String desc) {
+        Type type = Type.getReturnType(desc);
+        if (type.getSort() != Type.ARRAY) {
+            return neutralResult(desc);
+        }
+        Type element = type.getElementType();
+        if (type.getDimensions() == 1 && element.getSort() == Type.OBJECT && !usable(element.getInternalName())) {
+            Object[] one = (Object[]) Arrays.newMulti(vm, type.getDescriptor(), new int[] {1});
+            one[0] = new PhantomObject(element.getInternalName());
+            return one;
+        }
+        return Arrays.newMulti(vm, type.getDescriptor(), new int[] {0});
+    }
+
+    /**
      * The value a blocked or unavailable call returns: zero for primitives; for object types a
      * {@link PhantomObject} when the type itself is off-limits (so chained calls keep being
      * reported), otherwise null.
@@ -730,8 +756,12 @@ public final class InvocationRouter {
             return Values.zero(type);
         }
         String name = type.getInternalName();
-        boolean usable = vm.classes.contains(name) || (vm.host.findClass(name) != null && vm.policy.knowsClass(name));
-        return usable ? null : new PhantomObject(name);
+        return usable(name) ? null : new PhantomObject(name);
+    }
+
+    /** True if values of this class can be real: the sample's own, or a JDK class policy knows. */
+    private boolean usable(String name) {
+        return vm.classes.contains(name) || (vm.host.findClass(name) != null && vm.policy.knowsClass(name));
     }
 
     private Object applyHook(Hooks.Hook hook, String id, Type returnType) {

@@ -104,6 +104,16 @@ public final class TypeSystem {
     }
 
     /**
+     * True for a JDK class that the analysis JDK lacks but the emulator answers for: one it
+     * models ({@link #modelAbsentClass}) or has stubs for. No lookup by name finds such a
+     * class, yet it is not missing: type tests against it are answered from the objects that
+     * imitate it, and calls on it by its stubs.
+     */
+    public boolean answersFor(String internalName) {
+        return absentClasses.containsKey(internalName) || vm.stubs.answersFor(internalName);
+    }
+
+    /**
      * The class object for a class that is nowhere ({@link GuestClass#missing}): one per name,
      * so that two literals of the same missing class are the same object, as two literals of
      * any class are.

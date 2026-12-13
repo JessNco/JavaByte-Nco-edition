@@ -49,6 +49,22 @@ class BytecodeTest {
         assertEquals(List.of("-10", "-25", "1018", "34", "441", "-4", "-8", "-28", "-57", "36", "105", "-40", "3111"), output);
     }
 
+    /**
+     * JDK classes the analysis JDK lacks but the emulator answers for are not missing classes:
+     * a type test or cast against one records no gap and, in code that catches
+     * {@code NoClassDefFoundError}, raises no error. On the Java 8 profile the application
+     * loader is of its Java 8 class.
+     */
+    @Test
+    void typeTestsAgainstJdkClassesTheEmulatorAnswersForAreNotGaps() throws Exception {
+        Map<String, byte[]> entries = Map.of("AbsentJdkTypes.class", GeneratedClasses.absentJdkTypeTests("AbsentJdkTypes"));
+        Report report = Fixtures.run(Fixtures.config(Fixtures.rawJar(temp.resolve("absent.jar"), "AbsentJdkTypes", entries)));
+        assertTrue(report.hasOutcome("completed"), Fixtures.outcomes(report));
+        assertEquals(List.of("true", "false", "false"), Fixtures.stdout(report));
+        assertEquals(List.of(), report.events().byCategory("gap"), "no emulation gaps expected");
+        assertEquals(List.of(), Fixtures.events(report, "class", "absent"));
+    }
+
     @Test
     void jsrRetSubroutinesMatchRealJvm() throws Exception {
         assertEquals(List.of("21"), compare("Subroutine", GeneratedClasses::subroutine));

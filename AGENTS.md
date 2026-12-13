@@ -191,6 +191,9 @@ Useful single events:
   there are none.
 - `class.url-loader`: `urls`. The sample made a `URLClassLoader`; `class.url-loader-add`
   (`url`) when it added a URL later.
+- `resource.locate`: `name`, `found`, and `loader` when the sample asked one loader what it
+  holds by itself (`findResource`, `findResources`), which is only what is on that loader's
+  own path. `resource.read`: `name`, `found`, `size`.
 - `policy.blocked` with `kind: url-open-by-jdk`: JDK code tried to open a URL on the sample's
   behalf. Nothing was fetched.
 - `policy.blocked` with `kind: deserialization-filter`: the sample gave a stream its own

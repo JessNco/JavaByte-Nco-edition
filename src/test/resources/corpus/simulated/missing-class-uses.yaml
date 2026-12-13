@@ -1,0 +1,34 @@
+description: A sample that uses classes of a library the analysis lacks without calling them (a type test, a cast, a new array, fields inherited from one, an enum constant looked up by name, an instance made from the class object) has each use reported as a missing class and reaches its payload. Code that catches NoClassDefFoundError around a type test gets the error, as for every other reference to a missing class.
+techniques: [missing-class, phantom, reflection]
+fixture: dev.javabyte.guest.sim.MissingUses
+stages:
+  - name: run
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^no library: dev/javabyte/guest/sim/AbsentTypes\$Probed$'
+        - '^probed: false$'            # a JVM does not look for the class to test null
+        - '^checked: false$'
+        - '^cast refused$'
+        - '^cast passed: false$'       # null passes any cast
+        - '^arrays: 3 2x4$'
+        - '^fields: armed:8:2 idle:8:2$'
+        - '^by name: true, the constant: true, as valueOf: true, another: false$'
+        - '^made: true true true$'
+      notPrinted: ['javabyte\.model', 'phantom:']
+      events:
+        - {category: class, action: absent, where: {class: 'AbsentTypes\$Probed$', handledBy: 'MissingUses\.probe'}, max: 1, because: 'the code that catches the error around instanceof gets it'}
+        - {category: gap, action: missing-class, where: {class: 'AbsentTypes\$Checked$'}, max: 1, because: 'instanceof on a missing class is reported'}
+        - {category: gap, action: missing-class, where: {class: 'AbsentTypes\$Cast$'}, max: 1, because: 'checkcast to a missing class is reported'}
+        - {category: gap, action: missing-class, where: {class: 'AbsentTypes\$Element$'}, max: 1, because: 'new Foo[n] of a missing class is reported'}
+        - {category: gap, action: missing-class, where: {class: 'AbsentTypes\$Cell$'}, max: 1, because: 'new Foo[n][m] of a missing class is reported'}
+        - {category: gap, action: phantom-superclass, where: {superclass: 'AbsentTypes\$Base$'}, because: 'the missing superclass is still reported'}
+        - {category: policy, action: phantom-call, where: {method: 'AbsentTypes\$Colour\.valueOf\('}, max: 1, because: 'Enum.valueOf on a missing enum is the call Missing.valueOf is, and says so'}
+        - {category: gap, action: missing-class, where: {class: 'AbsentTypes\$Made$'}, max: 1}
+        - {category: gap, action: missing-class, where: {class: 'AbsentTypes\$Built$'}, max: 1}
+        - {category: process, action: exec, where: {command: 'payload-after-missing-uses\.exe'}, because: 'the sample gets past all of it to its payload'}
+      absent:
+        - {category: gap, action: missing-class, where: {class: 'AbsentTypes\$Probed$'}, because: 'the prepared reference is the faithful error, not a gap'}
+        - {category: policy, action: blocked, because: 'a missing class is a gap, not a decision of the policy'}
+        - {category: gap, action: stub-exception}
+      forbidOutcomes: [uncaught-exception]

@@ -25,28 +25,42 @@ public final class StubRegistry {
     private final Map<String, Stub> byClass = new HashMap<>();
     private final Map<String, Supplier<Object>> staticFields = new HashMap<>();
     private final Map<String, Optional<Stub>> cache = new HashMap<>();
+    private final java.util.Set<String> owners = new java.util.HashSet<>();
 
     /** Replaces one exact overload. */
     public void on(String owner, String name, String desc, Stub stub) {
         bySignature.put(owner + '.' + name + desc, stub);
+        owners.add(owner);
         cache.clear();
     }
 
     /** Replaces every overload of a method. */
     public void on(String owner, String name, Stub stub) {
         byName.put(owner + '.' + name, stub);
+        owners.add(owner);
         cache.clear();
     }
 
     /** Replaces every method and constructor of a class; the stub dispatches on {@code ctx.name}. */
     public void onClass(String owner, Stub stub) {
         byClass.put(owner, stub);
+        owners.add(owner);
         cache.clear();
     }
 
     /** Supplies the value of a static field such as {@code System.out}. */
     public void staticField(String owner, String name, Supplier<Object> value) {
         staticFields.put(owner + '.' + name, value);
+        owners.add(owner);
+    }
+
+    /**
+     * True if any member of the class has a stub. Such a class is one the emulator answers
+     * for, also where the analysis JDK no longer has it ({@code sun.misc.BASE64Decoder}) or
+     * does not have it yet ({@code Thread.Builder} before Java 21).
+     */
+    public boolean answersFor(String owner) {
+        return owners.contains(owner);
     }
 
     public Supplier<Object> staticField(String owner, String name) {

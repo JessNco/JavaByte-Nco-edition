@@ -2,6 +2,7 @@ package dev.javabyte.stubs;
 
 import dev.javabyte.env.NetworkSimulator;
 import dev.javabyte.env.SimDataConnection;
+import dev.javabyte.env.SimJarConnection;
 import dev.javabyte.env.SimHttpConnection;
 import dev.javabyte.env.SimLoaderSupport;
 import dev.javabyte.env.SimNetworkInterface;
@@ -199,7 +200,8 @@ final class NetworkStubs {
                 return SimHttpConnection.open(url, vm.env.network);
             case "file": {
                 String path = FileStubs.pathFromFileUrl(url.getPath(), vm.env.windows);
-                byte[] data = vm.env.files.read(path);
+                // A directory reads as the names in it, one to a line, as on a JVM.
+                byte[] data = vm.env.files.isDirectory(path) ? SimLoaderSupport.listing(vm.env.files, path) : vm.env.files.read(path);
                 if (data == null) {
                     throw new FileNotFoundException(path);
                 }
@@ -207,15 +209,37 @@ final class NetworkStubs {
             }
             case "jar": {
                 // jar:<archive-url>!/<entry>, served from the repository: the sample, the class
-                // path and archives a loader fetched.
-                byte[] data = SimLoaderSupport.resourceAt(vm, url);
-                if (data == null) {
+                // path and archives a loader fetched. With no entry the URL names the archive
+                // as a whole, which can be opened but not read as a stream.
+                String spec = url.getPath();
+                int bang = spec.indexOf("!/");
+                if (bang < 0) {
+                    throw new MalformedURLException("no !/ found in url spec:" + spec);
+                }
+                String archive = spec.substring(0, bang);
+                boolean whole = bang + 2 == spec.length();
+                byte[] data = whole ? null : SimLoaderSupport.resourceAt(vm, url);
+                if (data == null && !whole) {
                     throw new FileNotFoundException(url.toString());
                 }
-                return new SimDataConnection(url, data);
+                return new SimJarConnection(url, data, () -> FileStubs.jarBehind(vm, archive), archiveModified(vm, archive));
             }
             default:
                 throw new MalformedURLException("unknown protocol: " + url.getProtocol());
+        }
+    }
+
+    /** When the archive a {@code jar:} URL names was last changed, if it is a file on the virtual disk; else 0. */
+    private static long archiveModified(VirtualMachine vm, String archiveUrl) {
+        if (!archiveUrl.startsWith("file:")) {
+            return 0;
+        }
+        try {
+            dev.javabyte.env.VirtualFileSystem.Node node =
+                    vm.env.files.node(FileStubs.pathFromFileUrl(new URL(archiveUrl).getPath(), vm.env.windows));
+            return node == null ? 0 : node.modified;
+        } catch (MalformedURLException unreadable) {
+            return 0;
         }
     }
 

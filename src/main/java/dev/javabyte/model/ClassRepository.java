@@ -47,9 +47,19 @@ public final class ClassRepository {
      * archive repeats an entry name.
      */
     private final Map<String, List<ResourceCopy>> copies = new LinkedHashMap<>();
+    /**
+     * The places that have a directory at a path (written without a closing slash), in
+     * class-path order. A loader finds a directory as a resource where the place really has
+     * one: an archive only if it holds an entry for the directory itself, which archives may
+     * leave out, a directory of classes for every directory in it.
+     */
+    private final Map<String, List<Source>> directories = new LinkedHashMap<>();
+    /** True if the sample is a directory of classes, so that its files have {@code file:} URLs. */
+    private boolean sampleIsDirectory;
     /** Every place resources were added from, the sample first. */
     private final List<Source> sources = new ArrayList<>(List.of(Source.SAMPLE));
     private final List<String> unparseable = new ArrayList<>();
+    private int classesAdded;
     private BiConsumer<GuestClass, String> onLoad = (cls, origin) -> {};
     private java.util.function.Predicate<String> missingClassResolver = name -> false;
 
@@ -96,6 +106,7 @@ public final class ClassRepository {
                 if (name.endsWith(".class/")) {
                     name = name.substring(0, name.length() - 1);
                 } else if (entry.isDirectory()) {
+                    putDirectory(name, source);
                     continue;
                 }
                 // Read one byte past the limit to tell "exactly at the limit" from "over it".
@@ -152,7 +163,16 @@ public final class ClassRepository {
     public void addClassBytes(String internalName, byte[] data, String origin) {
         if (classBytes.putIfAbsent(internalName, data) == null) {
             classOrigins.put(internalName, origin);
+            classesAdded++;
         }
+    }
+
+    /**
+     * How many classes have been added so far. A lookup that found no class need not be
+     * repeated while this has not changed: nothing new can be found.
+     */
+    public int classesAdded() {
+        return classesAdded;
     }
 
     /** Registers a single class file, using the name recorded inside it. */
@@ -171,6 +191,80 @@ public final class ClassRepository {
     public void addResource(String path, byte[] data, Source source) {
         remember(source);
         putResource(path, data, source);
+    }
+
+    /**
+     * Records that a place has a directory at a path, which makes the directory a resource
+     * there. For an archive this is an entry of its own; see {@link #directories}.
+     *
+     * @param path the directory's path in the place, with or without a closing slash
+     */
+    public void addDirectory(String path, Source source) {
+        remember(source);
+        putDirectory(path, source);
+    }
+
+    private void putDirectory(String path, Source source) {
+        String bare = bare(path);
+        if (bare.isEmpty()) {
+            return;
+        }
+        List<Source> places = directories.computeIfAbsent(bare, unused -> new ArrayList<>(1));
+        if (!places.contains(source)) {
+            places.add(source);
+        }
+    }
+
+    private static String bare(String path) {
+        int end = path.length();
+        while (end > 0 && path.charAt(end - 1) == '/') {
+            end--;
+        }
+        return path.substring(0, end);
+    }
+
+    /**
+     * The places that have a directory at a path, in class-path order; empty if none has.
+     *
+     * @param path the directory's path, with or without a closing slash; empty for the root
+     */
+    public List<Source> directoryPlaces(String path) {
+        String bare = bare(path);
+        if (bare.isEmpty()) {
+            // The root: a directory of classes is one itself; an archive has no entry for it.
+            return sources.stream().filter(this::isDirectory).toList();
+        }
+        return directories.getOrDefault(bare, List.of());
+    }
+
+    /** Says that the sample is a directory of classes, not an archive. */
+    public void sampleIsDirectory() {
+        sampleIsDirectory = true;
+    }
+
+    /**
+     * True if a place is a directory, whose files a loader names with {@code file:} URLs:
+     * a class-path directory, or the sample when it was given as a directory of classes.
+     */
+    public boolean isDirectory(Source source) {
+        return source.kind() == SourceKind.DIRECTORY || (source.kind() == SourceKind.SAMPLE && sampleIsDirectory);
+    }
+
+    /**
+     * Every file a place has, by path, in the order they were added. Walks all resources, so
+     * it is for the rare caller that needs a place as a whole, not for a lookup.
+     */
+    public Map<String, byte[]> filesOf(Source source) {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        for (Map.Entry<String, List<ResourceCopy>> entry : copies.entrySet()) {
+            for (ResourceCopy copy : entry.getValue()) {
+                if (copy.source().equals(source)) {
+                    files.put(entry.getKey(), copy.data());
+                    break;
+                }
+            }
+        }
+        return files;
     }
 
     private void remember(Source source) {

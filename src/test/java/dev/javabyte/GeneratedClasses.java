@@ -447,6 +447,51 @@ final class GeneratedClasses {
     }
 
     /**
+     * Type tests and casts against JDK classes that the analysis JDK lacks and the emulator
+     * answers for: Java 8's application loader class, which it models, and
+     * {@code sun.misc.BASE64Decoder}, which it has stubs for. None of them is a missing class,
+     * and code that catches {@code NoClassDefFoundError} around the test must not get it. Not
+     * runnable on a real JVM of today, which has neither class.
+     */
+    static byte[] absentJdkTypeTests(String name) {
+        String appLoader = "sun/misc/Launcher$AppClassLoader";
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
+        writer.visit(V1_8, ACC_PUBLIC | ACC_SUPER, name, null, "java/lang/Object", null);
+        MethodVisitor m = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "main", "([Ljava/lang/String;)V", null, null);
+        m.visitCode();
+        org.objectweb.asm.Label start = new org.objectweb.asm.Label();
+        org.objectweb.asm.Label end = new org.objectweb.asm.Label();
+        org.objectweb.asm.Label handler = new org.objectweb.asm.Label();
+        org.objectweb.asm.Label done = new org.objectweb.asm.Label();
+        m.visitTryCatchBlock(start, end, handler, "java/lang/NoClassDefFoundError");
+        m.visitLabel(start);
+        for (String[] test : new String[][] {{"loader", appLoader}, {"text", appLoader}, {"text", "sun/misc/BASE64Decoder"}}) {
+            m.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
+            if (test[0].equals("loader")) {
+                m.visitMethodInsn(INVOKESTATIC, "java/lang/ClassLoader", "getSystemClassLoader", "()Ljava/lang/ClassLoader;", false);
+                m.visitTypeInsn(CHECKCAST, test[1]);
+            } else {
+                m.visitLdcInsn("text");
+            }
+            m.visitTypeInsn(INSTANCEOF, test[1]);
+            m.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(Z)V", false);
+        }
+        m.visitLabel(end);
+        m.visitJumpInsn(GOTO, done);
+        m.visitLabel(handler);
+        m.visitInsn(POP);
+        m.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
+        m.visitLdcInsn("absent");
+        m.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(Ljava/lang/String;)V", false);
+        m.visitLabel(done);
+        m.visitInsn(RETURN);
+        m.visitMaxs(0, 0);
+        m.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    /**
      * A Java 21 class starting its threads through {@code Thread.ofVirtual()},
      * {@code Thread.ofPlatform()} and {@code Thread.startVirtualThread}, as samples built for
      * Java 21 do. It is its own {@code Runnable}; each thread prints "ran:" and its name. Written

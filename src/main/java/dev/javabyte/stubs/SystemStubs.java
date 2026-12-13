@@ -456,10 +456,11 @@ final class SystemStubs {
         if (value instanceof SimHttpConnection.Plain) {
             return new String[] {"sun/net/www/protocol/http/HttpURLConnection"};
         }
-        if (value instanceof SimDataConnection connection) {
-            return "jar".equals(connection.getURL().getProtocol())
-                    ? new String[] {"sun/net/www/protocol/jar/JarURLConnection"}
-                    : new String[] {"sun/net/www/protocol/file/FileURLConnection"};
+        if (value instanceof dev.javabyte.env.SimJarConnection) {
+            return new String[] {"sun/net/www/protocol/jar/JarURLConnection"};
+        }
+        if (value instanceof SimDataConnection) {
+            return new String[] {"sun/net/www/protocol/file/FileURLConnection"};
         }
         return null;
     }

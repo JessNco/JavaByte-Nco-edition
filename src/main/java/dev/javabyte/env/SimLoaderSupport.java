@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * What the simulated class loaders share: the answers they give JDK code that calls them
@@ -69,26 +70,58 @@ public final class SimLoaderSupport {
      * @param path the resource's path without a leading slash; null answers nothing
      */
     public static List<URL> resourceUrls(VirtualMachine vm, String path) {
+        return resourceUrls(vm, path, anywhere -> true);
+    }
+
+    /**
+     * Every URL for a resource among some of the places, as {@link #resourceUrls(VirtualMachine,
+     * String)}: what one loader finds by itself, which is only what its own search path holds.
+     *
+     * <p>A directory is a resource too, where the place really has it: a jar that holds an
+     * entry for the directory, a directory of classes that holds the directory. Its URL is
+     * written as the name was asked for, with or without the closing slash, as a real loader
+     * writes it.
+     *
+     * @param places which places to look in
+     */
+    public static List<URL> resourceUrls(VirtualMachine vm, String path, Predicate<ClassRepository.Source> places) {
         if (vm == null || path == null) {
             return List.of();
         }
+        List<ClassRepository.Source> directories = vm.classes.directoryPlaces(path);
+        List<ClassRepository.ResourceCopy> files = path.endsWith("/") ? List.of() : vm.classes.resourceCopies(path);
         List<URL> urls = new ArrayList<>();
-        for (ClassRepository.ResourceCopy copy : vm.classes.resourceCopies(path)) {
-            try {
-                boolean directory = copy.source().kind() == ClassRepository.SourceKind.DIRECTORY;
-                String text = directory ? locationUrl(vm, copy.source()) + '/' + path
-                        : "jar:" + locationUrl(vm, copy.source()) + "!/" + path;
-                urls.add(new URL(null, text, new SimURLStreamHandler(directory ? "file" : "jar", refused -> {
-                    if (VirtualMachine.current() == vm) {
-                        vm.events.addOnce("url-open:" + refused.toExternalForm(), "policy", "blocked",
-                                "kind", "url-open-by-jdk", "member", refused.toExternalForm());
-                    }
-                })));
-            } catch (MalformedURLException e) {
-                // A place whose URL cannot be written down names nothing the sample could open.
+        if (directories.isEmpty()) {
+            for (ClassRepository.ResourceCopy copy : files) {
+                if (places.test(copy.source())) {
+                    addUrl(vm, copy.source(), path, urls);
+                }
+            }
+            return urls;
+        }
+        // Rare: the path is a directory somewhere. Places are gone through in class-path
+        // order, so that a file in one and a directory in another come out in that order.
+        for (ClassRepository.Source source : vm.classes.sources()) {
+            if (places.test(source) && (directories.contains(source) || files.stream().anyMatch(copy -> copy.source().equals(source)))) {
+                addUrl(vm, source, path, urls);
             }
         }
         return urls;
+    }
+
+    private static void addUrl(VirtualMachine vm, ClassRepository.Source source, String path, List<URL> urls) {
+        try {
+            boolean directory = vm.classes.isDirectory(source);
+            String text = directory ? locationUrl(vm, source) + '/' + path : "jar:" + locationUrl(vm, source) + "!/" + path;
+            urls.add(new URL(null, text, new SimURLStreamHandler(directory ? "file" : "jar", refused -> {
+                if (VirtualMachine.current() == vm) {
+                    vm.events.addOnce("url-open:" + refused.toExternalForm(), "policy", "blocked",
+                            "kind", "url-open-by-jdk", "member", refused.toExternalForm());
+                }
+            })));
+        } catch (MalformedURLException e) {
+            // A place whose URL cannot be written down names nothing the sample could open.
+        }
     }
 
     /**
@@ -99,8 +132,11 @@ public final class SimLoaderSupport {
      */
     public static String locationUrl(VirtualMachine vm, ClassRepository.Source source) throws MalformedURLException {
         switch (source.kind()) {
-            case SAMPLE:
-                return fileUrl(vm, vm.env.samplePath()).toExternalForm();
+            case SAMPLE: {
+                String text = fileUrl(vm, vm.env.samplePath()).toExternalForm();
+                // A directory of classes: without the closing slash, as below.
+                return text.endsWith("/") ? text.substring(0, text.length() - 1) : text;
+            }
             case URL:
                 return source.name();
             default: {
@@ -123,8 +159,9 @@ public final class SimLoaderSupport {
      *       own archive's URL in more than one spelling.
      * </ul>
      *
-     * <p>A {@code file:} URL into a class-path directory is not answered here: those files are
-     * on the virtual disk, where every way of reading a file finds them.
+     * <p>An entry that is a directory in the archive reads as nothing, as a jar's directory
+     * entry does. A {@code file:} URL into a class-path directory is not answered here: those
+     * files are on the virtual disk, where every way of reading a file finds them.
      *
      * @param url a {@code jar:} URL
      * @return null if there is nothing to read at the URL
@@ -137,13 +174,100 @@ public final class SimLoaderSupport {
         }
         String archive = spec.substring(0, bang);
         String entry = spec.substring(bang + 2);
-        for (ClassRepository.Source source : vm.classes.sources()) {
-            if (source.kind() != ClassRepository.SourceKind.DIRECTORY && archive.equals(locationOrNull(vm, source))) {
-                return copyFrom(vm, source, entry);
-            }
+        ClassRepository.Source source = archiveAt(vm, archive);
+        if (source != null) {
+            byte[] file = entry.endsWith("/") ? null : copyFrom(vm, source, entry);
+            return file != null || !vm.classes.directoryPlaces(entry).contains(source) ? file : new byte[0];
         }
         List<ClassRepository.ResourceCopy> copies = vm.classes.resourceCopies(entry);
         return copies.isEmpty() ? null : copies.get(0).data();
+    }
+
+    /**
+     * The archive among the known places that a URL names: the sample, a class-path archive or
+     * one a loader fetched. Null if the URL names none of them.
+     *
+     * @param archiveUrl the URL of the archive itself, the part of a {@code jar:} URL before {@code !/}
+     */
+    public static ClassRepository.Source archiveAt(VirtualMachine vm, String archiveUrl) {
+        for (ClassRepository.Source source : vm.classes.sources()) {
+            if (!vm.classes.isDirectory(source) && archiveUrl.equals(locationOrNull(vm, source))) {
+                return source;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * An archive holding the files of one place, for a sample that opens a known archive as a
+     * whole after the file it came from is gone from the virtual disk (a dropper that deletes
+     * itself, an archive fetched from a URL). The files and their order are the place's; the
+     * archive is written anew, so it is not byte for byte the one that was read.
+     */
+    public static byte[] archiveOf(VirtualMachine vm, ClassRepository.Source source) throws java.io.IOException {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(bytes)) {
+            for (java.util.Map.Entry<String, byte[]> file : vm.classes.filesOf(source).entrySet()) {
+                zip.putNextEntry(new java.util.zip.ZipEntry(file.getKey()));
+                zip.write(file.getValue());
+                zip.closeEntry();
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    /**
+     * What reading a directory found as a resource gives: nothing for a directory in an
+     * archive, and for one in a directory of classes the names of what it holds now on the
+     * virtual disk, one to a line, as a JVM's {@code file:} connection lists a directory.
+     * Null if no place has a directory at the path.
+     *
+     * @param path the directory's path, with or without a closing slash
+     */
+    public static byte[] directoryContent(VirtualMachine vm, String path) {
+        List<ClassRepository.Source> places = vm == null || path == null ? List.of() : vm.classes.directoryPlaces(path);
+        if (places.isEmpty()) {
+            return null;
+        }
+        ClassRepository.Source first = places.get(0);
+        if (!vm.classes.isDirectory(first)) {
+            return new byte[0];
+        }
+        String at = diskPath(vm, first);
+        for (String part : path.split("/")) {
+            if (!part.isEmpty()) {
+                at = vm.env.files.join(at, part);
+            }
+        }
+        return listing(vm.env.files, at);
+    }
+
+    /**
+     * The names in a directory of the virtual disk, sorted, each followed by a line feed: what
+     * a JVM gives for a {@code file:} URL that names a directory. Null if it is not a directory.
+     */
+    public static byte[] listing(VirtualFileSystem files, String directory) {
+        List<String> names = files.list(directory);
+        if (names == null) {
+            return null;
+        }
+        StringBuilder text = new StringBuilder();
+        for (String name : names.stream().sorted().toList()) {
+            text.append(name).append('\n');
+        }
+        return text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** Where a directory place is on the virtual disk: the sample's path, or beside the sample. */
+    private static String diskPath(VirtualMachine vm, ClassRepository.Source source) {
+        if (source.kind() == ClassRepository.SourceKind.SAMPLE) {
+            return vm.env.samplePath();
+        }
+        String at = vm.env.files.parent(vm.env.files.absolute(vm.env.samplePath()));
+        for (String part : source.name().split("/")) {
+            at = vm.env.files.join(at, part);
+        }
+        return at;
     }
 
     private static String locationOrNull(VirtualMachine vm, ClassRepository.Source source) {
@@ -167,6 +291,10 @@ public final class SimLoaderSupport {
     public static InputStream stream(VirtualMachine vm, String name) {
         String path = strip(name);
         byte[] data = vm == null || path == null ? null : vm.classes.resource(path);
+        if (data == null && VirtualMachine.current() == vm) {
+            // A directory; its listing reads the virtual disk, which only an emulator thread may.
+            data = directoryContent(vm, path);
+        }
         return data == null ? null : new ByteArrayInputStream(data);
     }
 

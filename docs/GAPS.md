@@ -40,7 +40,7 @@ been fixed: 1, 2, 4 and 5 so far.
 | 9 | java.nio.file.Files directory and attribute methods are unsupported: walkFileTree, newDirectoryStream, find, readAttributes, getAttribute, getLastModi … | Common in malware | medium |
 | 10 | Built-in command answers miss common forms: any redirect or &/&&, reg query, powershell -Command, and sh -c on Linux | Common in malware | medium |
 | 11 | Default charset is the host's UTF-8 while the guest sees file.encoding=Cp1252; | Common in malware | medium |
-| 12 | Casting a jar: URL connection to JarURLConnection fails | Common in malware | medium |
+| 12 | A `jar:` URL whose archive is remote (`jar:http://...!/entry`) is neither fetched nor recorded | Occasional | small |
 | 13 | MethodHandles.Lookup.findStatic/findVirtual pick the wrong overload when parameter types are sample classes, and never throw NoSuchMethodException | Common in malware | medium |
 | 14 | Generic signatures of sample classes are invisible to reflection (getGenericSuperclass/getGenericType/getGenericInterfaces return the raw class) | Common in malware | medium |
 | 15 | Thread.interrupt() does nothing and uncaught-exception handlers are never called | Common in malware | medium |
@@ -145,13 +145,13 @@ been fixed: 1, 2, 4 and 5 so far.
 - **Fix:** Direction right; make it systematic. Derive the guest charset once in GuestEnvironment (Charset.forName(file.encoding), falling back to windows-1252; UTF-8 when the advertised Java is 18 or later unless file.encoding is set). Because host JDK internals keep using UTF-8 and '\n', every guest-visible no-charset entry point must be redirected to its explicit-charset overload rather than patched after the fact: String.<init>([B), ([BII), String.getBytes(), Charset.defaultCharset(), InputStreamReader(InputStream), OutputStreamWriter(OutputStream), PrintStream/PrintWriter constructors without a charset (including the autoflush forms), FileReader/FileWriter (FileStubs), Scanner(InputStream/File/Path), ByteArrayOutputStream.toString(), URLEncoder.encode(String)/URLDecoder.decode(String), Formatter(OutputStream/File), and guest classes that extend these JDK classes via super(...) calls.
 - **Also found as:** Default charset is the host's UTF-8 while the guest is told file.encoding=Cp1252 (Java 8 on Windows)
 
-### 12. Casting a jar: URL connection to JarURLConnection fails
+### 12. A `jar:` URL whose archive is remote (`jar:http://...!/entry`) is neither fetched nor recorded
 
-- **Size:** medium
-- **What an analyst loses:** Sample stops early. `((JarURLConnection) cls.getResource(...).openConnection()).getJarFile()` / getManifest() is a usual way to find or read the running jar; in the emulator the cast throws ClassCastException and opening `jar:file:...!/` throws FileNotFoundException.
-- **Evidence:** Probes P15.java and P05.java; real comparison src/R1.java run from R1.jar prints 'R1.class true'. Emulator: 'JarURLConnection entry ! java.lang.ClassCastException: sun.net.www.protocol.jar.JarURLConnection cannot be cast to java.net.JarURLConnection'; 'JarURLConnection ! java.io.FileNotFoundException: jar:file:/C:/Users/admin/Downloads/P05.jar!/'. Reading the same entry with url.openStream() works ('jar: URL = true').
-- **Fix:** As suggested. Add a simulated connection class extending java.net.JarURLConnection for jar: URLs; its constructor only parses the URL and does no I/O. Override connect(), getJarFile() (opened through the existing FileStubs archive path from the virtual disk, or from the sample bytes), getInputStream(), getContentLength/LengthLong, getLastModified, and support the '!/' root form (no entry: getEntryName null, getInputStream throws as on a real JVM, getJarFile works). The inherited getManifest/getJarEntry/getAttributes/getCertificates then work via getJarFile(). Override every method that would otherwise delegate to a real nested connection (the base class's jarFileURLConnection field must stay unused), so nothing opens the inner file: URL on the host. Because it is a real subclass, checkcast/instanceof to java/net/JarURLConnection pass naturally;
-- **Also found as:** JarURLConnection cast fails for jar: URLs; remote jar: URLs are neither fetched nor recorded; Casting a jar: URL connection to java.net.JarURLConnection throws ClassCastException
+- **Size:** small
+- **What an analyst loses:** Behaviour not recorded, and a wrong value. A sample that reads a second stage or a config with `new URL("jar:http://host/stage.jar!/entry").openStream()` makes no request the report shows: the host and the archive never appear under `net`. If the sample itself happens to hold a file at the same entry path, it is given that file instead.
+- **Evidence:** Checked on 13 December 2026 after the cast was fixed (this entry was "Casting a jar: URL connection to JarURLConnection fails"; the cast, `getJarFile()`, `getManifest()` and the `!/` root form now work for archives the emulator knows, see `ResourcePlacesTest`). A probe opening `jar:http://c2.test/stage.jar!/config.txt`: `FileNotFoundException: jar:http://c2.test/stage.jar!/config.txt`, no `net` event. Opening `jar:http://c2.test/stage.jar!/<the probe's own class file>`: 2186 bytes, the sample's own copy. The root form's `getJarFile()`: `FileNotFoundException: http://c2.test/stage.jar`. Code: `NetworkStubs.open`, case `"jar"`, asks `SimLoaderSupport.resourceAt`, which falls back to the first copy of the entry when the archive is not a known place.
+- **Fix:** When the archive URL is `http:` or `https:` and not a known place, fetch it through the network simulator (which records `net.http`) and mount it exactly as `ClassLoaderStubs.mountArchives` mounts a `URLClassLoader` URL: one place per distinct archive, by its SHA-256, so that a sample cannot have the same bytes unpacked again under every URL it cares to write; saved under `loaded-archives/`. The table of mounted archives lives in `ClassLoaderStubs.install` today and needs to be shared. Then answer the entry from that place only, and drop the fall-back to another place's copy for a remote archive.
+- **Also found as:** remote jar: URLs are neither fetched nor recorded
 
 ### 13. MethodHandles.Lookup.findStatic/findVirtual pick the wrong overload when parameter types are sample classes, and never throw NoSuchMethodException
 
@@ -511,27 +511,3 @@ been fixed: 1, 2, 4 and 5 so far.
 - **What an analyst loses:** Sample stops early. A jar with Premain-Class/Agent-Class and no Main-Class ends as no-entry-point with 'candidates: []' (inspect does show agentClass); when premain is set as a method entry the Instrumentation parameter is null, so the first inst.addTransformer/getAllLoadedClasses throws NullPointerException and the transformer (where an agent's patching logic lives) is never called.
 - **Evidence:** Probe src/P27.java packaged with 'Premain-Class: P27, Agent-Class: P27'. inspect --json: 'agentClass: P27, mainCandidates: []'. Default run: runs=[{entry main, outcome no-entry-point, detail 'The sample has no Main-Class. Set entryPoints[].class; candidates: []'}]. With cfg27.yaml (type: method, class P27, method premain, args ["opt=1"]): console 'premain args=opt=1 inst=null', outcome uncaught-exception 'java.lang.NullPointerException at P27.go(P27.java:6)'. docs/SELFTEST.md only notes that one sample was run 'with a null Instrumentation'.
 - **Fix:** As proposed, with limits: default to premain(String, Instrumentation) (then premain(String), then agentmain) when there is no Main-Class, labelled in runs[]; at minimum name agentClass in the no-entry-point message and in AGENTS.md. SimInstrumentation must be a pure stand-in that never wraps a real java.lang.instrument.Instrumentation: getAllLoadedClasses/getInitiatedClasses return guest classes only; addTransformer records an event; the guest transform() is called for guest classes defined afterwards and on retransformClasses/redefineClasses, with returned bytes saved as artifacts (applying them to an already linked GuestClass is optional and should otherwise be a gap event); appendToBootstrap/SystemClassLoaderSearch(JarFile) only adds to the virtual class path; setNativeMethodPrefix/redefineModule are recorded no-ops. Size medium is fair.
-
-## From the audit of 13 December 2026, not yet fixed
-
-Found while auditing the resource and missing-class changes, confirmed by a second reviewer,
-and left for later:
-
-- **A `jar:` connection cannot be cast to `java.net.JarURLConnection`** (entry above). It needs a
-  simulated connection class that extends it.
-- **A sample given as a directory of classes gets `jar:` URLs into that directory.** A real JVM
-  gives `file:` URLs. Class-path directories already do.
-- **A directory is never found as a resource** (`getResource("pkg/")`), in the sample or on the
-  class path.
-- **`instanceof`, `checkcast` and `new Foo[n]` on a missing class record no
-  `gap.missing-class`**, and code prepared for the class being absent is not given the error for
-  them. The check would run on every execution of those instructions, so it wants a cache.
-- **`findResource` and `findResources` on a loader the sample made** answer from every place,
-  where a real `URLClassLoader` answers only from its own URLs.
-- **A value written to a field inherited from a missing superclass is not read back**; the field
-  always reads as zero.
-- **`Enum.valueOf(Missing.class, name)` throws `IllegalArgumentException`** with no event of its
-  own, while `Missing.valueOf(name)` gives a placeholder.
-- **Instantiating the class object of a missing class** (`newInstance`, a constructor looked up
-  on it) gives a placeholder through `policy.blocked` with `kind: constructor`, not through the
-  missing-class rule.

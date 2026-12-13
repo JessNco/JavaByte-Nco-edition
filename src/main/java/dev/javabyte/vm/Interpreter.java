@@ -435,8 +435,9 @@ public final class Interpreter {
                             Object value = stack[sp - 1];
                             if (value != null) {
                                 // As a JVM, which does not look for the class to pass null on.
-                                requireClass(method, pc, type, false);
-                                if (!vm.types.isInstance(value, type)) {
+                                boolean instance = vm.types.isInstance(value, type);
+                                requireClassUnlessKnown(method, pc, type, value, instance);
+                                if (!instance) {
                                     throw vm.implicitExceptions.classCast(value, type);
                                 }
                             }
@@ -448,8 +449,9 @@ public final class Interpreter {
                                 stack[sp - 1] = 0;
                             } else {
                                 String type = ((TypeInsnNode) insn).desc;
-                                requireClass(method, pc, type, false);
-                                stack[sp - 1] = vm.types.isInstance(value, type) ? 1 : 0;
+                                boolean instance = vm.types.isInstance(value, type);
+                                requireClassUnlessKnown(method, pc, type, value, instance);
+                                stack[sp - 1] = instance ? 1 : 0;
                             }
                             break;
                         }
@@ -720,6 +722,20 @@ public final class Interpreter {
         }
         method.aux[pc] = new ClassAbsent(name, vm.classes.classesAdded(), vm.preparedForMissingClass() != null);
         report(name, array);
+    }
+
+    /**
+     * {@link #requireClass} for a type test or cast, except where the value in hand is known to
+     * be of the type. Such a type is not missing, whatever a lookup by name says: the emulator
+     * stands in for JDK types the analysis JDK lacks ({@code Thread.Builder} before Java 21),
+     * and an object of the sample's own class that names a missing supertype is one of it,
+     * which was reported when the class was built. A placeholder is of every type, which says
+     * nothing about this one.
+     */
+    private void requireClassUnlessKnown(GuestMethod method, int pc, String type, Object value, boolean instance) {
+        if (!instance || value instanceof dev.javabyte.model.PhantomObject) {
+            requireClass(method, pc, type, false);
+        }
     }
 
     private void report(String missing, boolean array) {

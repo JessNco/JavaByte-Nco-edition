@@ -65,14 +65,24 @@ final class SystemStubs {
             if (ctx.argCount() == 0) {
                 return Collections.unmodifiableMap(new LinkedHashMap<>(env.variables));
             }
-            String value = env.variables.get(ctx.stringArg(0));
-            vm.events.addOnce("env:" + ctx.stringArg(0), "system", "getenv", "name", ctx.stringArg(0), "value", String.valueOf(value));
+            String name = ctx.stringArg(0);
+            String value = env.variables.get(name);
+            if (value == null && name != null && env.windows) {
+                // Windows ignores case in this one lookup; the map from getenv() keeps exact keys.
+                for (Map.Entry<String, String> variable : env.variables.entrySet()) {
+                    if (variable.getKey().equalsIgnoreCase(name)) {
+                        value = variable.getValue();
+                        break;
+                    }
+                }
+            }
+            vm.events.addOnce("env:" + name, "system", "getenv", "name", name, "value", String.valueOf(value));
             return value;
         });
         stubs.on(system, "currentTimeMillis", ctx -> env.clock.currentTimeMillis());
         stubs.on(system, "nanoTime", ctx -> env.clock.nanoTime());
         stubs.on(system, "lineSeparator", ctx -> env.lineSeparator());
-        stubs.on(system, "exit", ctx -> exit(vm, ctx.intArg(0)));
+        stubs.on(system, "exit", ctx -> exit(vm, ctx.intArg(0), false));
         stubs.on(system, "load", ctx -> loadLibrary(vm, ctx.stringArg(0), false));
         stubs.on(system, "loadLibrary", ctx -> loadLibrary(vm, ctx.stringArg(0), true));
         stubs.on(system, "mapLibraryName", ctx -> env.windows ? ctx.stringArg(0) + ".dll" : "lib" + ctx.stringArg(0) + ".so");
@@ -132,8 +142,23 @@ final class SystemStubs {
                 ? (asLong ? (Object) Long.valueOf(number.longValue()) : (Object) Integer.valueOf(number.intValue())) : fallback;
     }
 
-    private static Object exit(VirtualMachine vm, int status) {
+    /**
+     * Ends the run as {@code System.exit} or {@code Runtime.halt} does. After an exit the
+     * shutdown hooks still run, as on a real JVM; after a halt nothing does.
+     */
+    private static Object exit(VirtualMachine vm, int status, boolean halt) {
+        if (halt) {
+            vm.events.add("system", "exit", "status", status, "via", "Runtime.halt");
+            vm.scheduler.exitRequested = false;
+            throw new EmulationAbort(EmulationAbort.Reason.EXIT, "Runtime.halt(" + status + ")");
+        }
         vm.events.add("system", "exit", "status", status);
+        if (vm.scheduler.inShutdown()) {
+            // A real JVM never returns from an exit called during shutdown: the thread waits
+            // for a shutdown that is waiting for it. The hook ends here; the others still run.
+            throw new EmulationAbort(EmulationAbort.Reason.BLOCKED, "System.exit(" + status + ") in a shutdown hook would block forever");
+        }
+        vm.scheduler.exitRequested = true;
         throw new EmulationAbort(EmulationAbort.Reason.EXIT, "System.exit(" + status + ")");
     }
 
@@ -198,7 +223,7 @@ final class SystemStubs {
                 case "version":
                     return runtimeVersion(vm.env);
                 case "exit", "halt":
-                    return exit(vm, ctx.intArg(0));
+                    return exit(vm, ctx.intArg(0), ctx.name.equals("halt"));
                 case "load", "loadLibrary":
                     return loadLibrary(vm, ctx.stringArg(0), ctx.name.equals("loadLibrary"));
                 case "exec":
@@ -211,7 +236,7 @@ final class SystemStubs {
                     return null;
                 }
                 case "removeShutdownHook":
-                    return 1;
+                    return vm.scheduler.removeShutdownHook(ctx.arg(0)) ? 1 : 0;
                 case "gc", "runFinalization", "traceInstructions", "traceMethodCalls":
                     return null;
                 case "hashCode":

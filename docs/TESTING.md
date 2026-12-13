@@ -28,7 +28,7 @@ of reported behaviour do need stated expectations; those are written as data, no
 mvn verify
 ```
 
-That runs everything that needs no malware and no Python: about 275 tests in a couple of minutes.
+That runs everything that needs no malware and no Python: about 280 tests in a couple of minutes.
 It also writes a coverage report to `target/site/jacoco/index.html`.
 
 | To run | Command |
@@ -53,7 +53,7 @@ and CI fails if the committed copy drifts from what the tool produces.
 | --- | --- | --- |
 | `DifferentialTest` | 6 | Language features, the JDK boundary, threads, stack-trace-keyed decryption, reflection, method handles, proxies and executors, and `clone()` and the atomic field updaters print exactly what a real JVM prints, with no gap events |
 | `BytecodeTest` | 8 | Bytecode the Java compiler never emits: every stack-shuffling form, JSR/RET, wide instructions, obfuscator-style `invokedynamic`, arrays cloned through `Object.clone` as Kotlin and shrinkers write it; and that unverifiable code becomes a `VerifyError`; type tests against JDK classes the analysis JDK lacks but the emulator answers for are not gaps |
-| `SimulatedCorpusTest` | 56 | Malware, limit and limitation scenarios (below) |
+| `SimulatedCorpusTest` | 59 | Malware, limit and limitation scenarios (below) |
 | `LoaderTest` | 9 | Second stages are followed from `URLClassLoader` (network and file), `Lookup.defineClass` and `Unsafe.defineClass`; decoy archive entries, missing manifests, bare class files and directories |
 | `BehaviourTest` | 7 | `defineClass` routes, lazy loading through the sample's loader, hooks, file fixtures |
 | `ContractTest` | 19 | Config loading, overrides and every validation error; each command and exit code, `disasm`, `validate` and `schema` included; report fields; that identical runs give identical reports |
@@ -147,6 +147,9 @@ wrong.
 | `timing-parallel` | Parallel APIs beyond `parallelStream` give the right answer without any real thread |
 | `http-rat`, `http-rat-offline`, `http-rat-idle` | Command loop over HTTP driven by rules; no network; no commands |
 | `http-client`, `http-client-offline` | The same over `java.net.http.HttpClient`: text, byte, stream and file bodies each way (a download saved to the virtual disk), a handler of the sample's own, `sendAsync`, an error status; no network |
+| `exit-shutdown-hooks` | `System.exit` runs the shutdown hooks and `deleteOnExit`, `Runtime.halt` runs neither; environment variables are found in any case on Windows |
+| `seeded-key` | A key drawn from a `SHA1PRNG` seeded with a password is the real JVM's key, so a config encrypted on one decrypts |
+| `http-body-after-connect` | A body written after `HttpURLConnection.connect()` is in the request; a connection never asked for its response is reported as never sent |
 | `constructor-entry` | A constructor as the entry point, as for a Forge mod class; the framework object it is passed is a placeholder |
 | `odd-strings` | A decoded string holding half a surrogate pair; the trace and report are still written and keep the value |
 | `socket-rat`, `socket-rat-tls`, `socket-rat-reconnect` | Binary protocol over a socket; TLS; reconnect loop |

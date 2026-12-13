@@ -13,6 +13,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import javax.net.ssl.HttpsURLConnection;
 
 /**
@@ -34,7 +36,7 @@ public final class SimHttpConnection extends HttpsURLConnection {
      */
     public SimHttpConnection(URL url, NetworkSimulator network) {
         super(url);
-        // The JDK's connected flag is set when the exchange happens, whichever call caused it.
+        // The JDK's connected flag is set by connect() or the exchange, whichever comes first.
         this.exchange = new Exchange(url, network, () -> connected = true);
     }
 
@@ -46,12 +48,24 @@ public final class SimHttpConnection extends HttpsURLConnection {
         return "http".equalsIgnoreCase(url.getProtocol()) ? new Plain(url, network) : new SimHttpConnection(url, network);
     }
 
-    @Override public void connect() throws IOException { exchange.response(method); }
+    /** Opens the connection without sending; asking for the output stream does this too, as on a real JVM. */
+    private void open() throws IOException {
+        exchange.connect(() -> method, () -> fixedContentLengthLong >= 0 || fixedContentLength >= 0 || chunkLength > 0);
+    }
+
+    /** Request headers are fixed once the connection is open; a real JVM refuses with these words. */
+    private void requireNotConnected() {
+        if (connected) {
+            throw new IllegalStateException("Already connected");
+        }
+    }
+
+    @Override public void connect() throws IOException { open(); }
     @Override public void disconnect() { }
     @Override public boolean usingProxy() { return false; }
-    @Override public OutputStream getOutputStream() { return exchange.requestBody; }
-    @Override public void setRequestProperty(String key, String value) { exchange.setRequestProperty(key, value); }
-    @Override public void addRequestProperty(String key, String value) { exchange.addRequestProperty(key, value); }
+    @Override public OutputStream getOutputStream() throws IOException { open(); return exchange.requestBody; }
+    @Override public void setRequestProperty(String key, String value) { requireNotConnected(); exchange.setRequestProperty(key, value); }
+    @Override public void addRequestProperty(String key, String value) { requireNotConnected(); exchange.addRequestProperty(key, value); }
     @Override public String getRequestProperty(String key) { return exchange.requestHeaders.get(key); }
     @Override public Map<String, List<String>> getRequestProperties() { return exchange.requestProperties(); }
     @Override public InputStream getInputStream() throws IOException { return exchange.inputStream(method); }
@@ -81,16 +95,28 @@ public final class SimHttpConnection extends HttpsURLConnection {
         /** A plain HTTP connection; {@link SimHttpConnection#open} chooses it for {@code http:} URLs. */
         public Plain(URL url, NetworkSimulator network) {
             super(url);
-            // The JDK's connected flag is set when the exchange happens, whichever call caused it.
+            // The JDK's connected flag is set by connect() or the exchange, whichever comes first.
             this.exchange = new Exchange(url, network, () -> connected = true);
         }
 
-        @Override public void connect() throws IOException { exchange.response(method); }
+        /** Opens the connection without sending; asking for the output stream does this too, as on a real JVM. */
+        private void open() throws IOException {
+            exchange.connect(() -> method, () -> fixedContentLengthLong >= 0 || fixedContentLength >= 0 || chunkLength > 0);
+        }
+
+        /** Request headers are fixed once the connection is open; a real JVM refuses with these words. */
+        private void requireNotConnected() {
+            if (connected) {
+                throw new IllegalStateException("Already connected");
+            }
+        }
+
+        @Override public void connect() throws IOException { open(); }
         @Override public void disconnect() { }
         @Override public boolean usingProxy() { return false; }
-        @Override public OutputStream getOutputStream() { return exchange.requestBody; }
-        @Override public void setRequestProperty(String key, String value) { exchange.setRequestProperty(key, value); }
-        @Override public void addRequestProperty(String key, String value) { exchange.addRequestProperty(key, value); }
+        @Override public OutputStream getOutputStream() throws IOException { open(); return exchange.requestBody; }
+        @Override public void setRequestProperty(String key, String value) { requireNotConnected(); exchange.setRequestProperty(key, value); }
+        @Override public void addRequestProperty(String key, String value) { requireNotConnected(); exchange.addRequestProperty(key, value); }
         @Override public String getRequestProperty(String key) { return exchange.requestHeaders.get(key); }
         @Override public Map<String, List<String>> getRequestProperties() { return exchange.requestProperties(); }
         @Override public InputStream getInputStream() throws IOException { return exchange.inputStream(method); }
@@ -117,6 +143,8 @@ public final class SimHttpConnection extends HttpsURLConnection {
         private final Map<String, String> requestHeaders = new LinkedHashMap<>();
         private final Runnable onConnected;
         private NetworkSimulator.HttpResponse response;
+        /** True once {@code connect()} has succeeded on its own, before any exchange. */
+        private boolean opened;
 
         /** @param onConnected run once the exchange has happened, to set the connection's state */
         Exchange(URL url, NetworkSimulator network, Runnable onConnected) {
@@ -125,12 +153,40 @@ public final class SimHttpConnection extends HttpsURLConnection {
             this.onConnected = onConnected;
         }
 
+        /**
+         * Opens the connection without sending anything, as the real class does: a body written
+         * after {@code connect()} still belongs to the request, which goes out when the
+         * response is asked for. Fails here where a real connect would.
+         *
+         * @param method    the request method at the time it is asked for
+         * @param streaming whether the guest chose a streaming mode, in which a real connection
+         *                  sends the body as it is written
+         */
+        void connect(Supplier<String> method, BooleanSupplier streaming) throws IOException {
+            if (response != null || opened) {
+                return;
+            }
+            network.httpConnect(method.get(), url.toString());
+            opened = true;
+            onConnected.run();
+            // If no response is ever asked for, the end of the run still shows what was built.
+            network.atEnd(() -> {
+                if (response == null) {
+                    network.httpUnfinished(effective(method.get()), url.toString(), requestHeaders, requestBody.toByteArray(),
+                            streaming.getAsBoolean());
+                }
+            });
+        }
+
+        /** A real connection silently turns GET into POST once a body has been written. */
+        private String effective(String method) {
+            return requestBody.size() > 0 && "GET".equals(method) ? "POST" : method;
+        }
+
         /** The exchange happens lazily, on the first call that needs the response, as with the real class. */
         NetworkSimulator.HttpResponse response(String method) throws IOException {
             if (response == null) {
-                // A real connection silently turns GET into POST once a body has been written.
-                String effectiveMethod = requestBody.size() > 0 && "GET".equals(method) ? "POST" : method;
-                response = network.http(effectiveMethod, url.toString(), requestHeaders, requestBody.toByteArray());
+                response = network.http(effective(method), url.toString(), requestHeaders, requestBody.toByteArray());
                 onConnected.run();
             }
             return response;

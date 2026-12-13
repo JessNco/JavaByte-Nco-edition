@@ -23,19 +23,17 @@ Entries the testers of two areas both found are listed once.
 
 **Before fixing one:** reproduce it first, with a fixture and a scenario that fails on main, as
 [CONTRIBUTING.md](../CONTRIBUTING.md) asks. The evidence below was true of `a4196b2`; some
-entries may have been fixed since. Remove an entry in the change that fixes it; numbers are
-not given out again, so a number missing from the list is a gap that was fixed. A fix must not
+entries may have been fixed since. Remove an entry in the change that fixes it. A fix must not
 let a sample reach the real machine: several suggestions below allow a JDK member, and each
 needs the test at the top of `javabyte policy` applied to it.
+
+Entries keep the number they were given, so a number missing from the list is a gap that has
+been fixed: 1, 2, 4 and 5 so far.
 
 ## Summary
 | # | Gap | How common | Size |
 | --- | --- | --- | --- |
-| 1 | System.getenv(name) is case-sensitive on the Windows profile | Common in malware | small |
-| 2 | System.exit skips registered shutdown hooks (and deleteOnExit) | Common in malware | small |
 | 3 | Arguments of blocked and phantom JDK calls are not in the report, and each method is reported once | Common in malware | small |
-| 4 | SecureRandom.setSeed is ignored: the SHA1PRNG 'key from password' idiom yields the wrong key | Common in malware | small |
-| 5 | HttpURLConnection: request body written after connect() is lost and not recorded | Common in malware | small |
 | 6 | Cipher parameters and inputs an analyst needs are not recorded: plaintext on encrypt, generated IV, AlgorithmParameters IV, ChaCha20 nonce/counter, GC … | Common in malware | small |
 | 7 | JDK-internal randomness is not seeded: KeyGenerator, KeyPairGenerator, generated IVs and RSA padding differ between runs | Common in malware | small |
 | 8 | Channels.newChannel is blocked and FileChannel.open / Files.newByteChannel are phantoms: the standard NIO download idiom drops a 0-byte file and chann … | Common in malware | medium |
@@ -96,42 +94,12 @@ needs the test at the top of `javabyte policy` applied to it.
 
 ## Common in malware
 
-### 1. System.getenv(name) is case-sensitive on the Windows profile
-
-- **Size:** small
-- **What an analyst loses:** Wrong value, then early stop or wrong paths. On Windows the lookup ignores case; samples write getenv("AppData"), "appdata", "Temp", "Path", "SYSTEMROOT", "UserProfile", "PROGRAMFILES". The emulator returns null, so the sample builds 'null\\...' drop paths or dies with a NullPointerException before installing.
-- **Evidence:** Probe P08.java (emulator only). Real Windows JVM: System.getenv("appdata") and getenv("username") return the values; getenv("Path") returns PATH. Emulator: 'env appdata = null', 'env username = null', 'env Path = null' while 'env APPDATA = C:\\Users\\admin\\AppData\\Roaming', and 'getenv map ... ci=null'. Code: src/main/java/dev/javabyte/stubs/SystemStubs.java line 68 `env.variables.get(ctx.stringArg(0))` (exact match). BuiltInCommands.expand already matches %NAME% ignoring case, so the two disagree.
-- **Fix:** Only the single-name lookup should ignore case. In SystemStubs, when env.windows, look System.getenv(String) up case-insensitively (exact match first, then an equalsIgnoreCase scan or a CASE_INSENSITIVE_ORDER TreeMap view) and keep the asked-for name in the system.getenv event. Do NOT make the no-argument System.getenv() map or ProcessBuilder.environment() case-insensitive: on real Windows, ProcessEnvironment keeps a separate case-insensitive TreeMap only for getenv(String), while the map returned by getenv() and the ProcessBuilder map are HashMaps with case-sensitive keys. So the tester's 'ci=null' on the map is correct behaviour, and that part of the suggested fix would introduce a deviation. Optionally name the key 'Path' as real Windows does.
-
-### 2. System.exit skips registered shutdown hooks (and deleteOnExit)
-
-- **Size:** small
-- **What an analyst loses:** Behaviour not recorded. Hooks hold self-deletion ('melt'), relaunch/watchdog and persistence code; a sample that installs a hook and then calls System.exit shows none of it. Hooks run only when main returns normally or throws.
-- **Evidence:** Probes P09.java, P09b.java, P09c.java; real comparison src/R2.java. Real JVM (R2): prints 'hook ran after System.exit'. Emulator P09: runs[] has one entry, outcome exit 'System.exit(3)'; four thread.shutdown-hook-registered events but no thread.run for a hook, no 'hook1 ran', no process.exec for the hook's 'cmd /c del self.jar', no file.delete for the deleteOnExit file. P09c (main throws instead): '(shutdown hooks)' run present and 'hook ran on normal completion'. Code: src/main/java/dev/javabyte/Emulator.java lines 325-334, `if (!stopped && vm.config.threads.runShutdownHooks)` where stopped is true after an EXIT abort. Runtime.halt correctly skips hooks (P09b).
-- **Fix:** As suggested, with details. Give the Runtime.halt stub its own marker (a separate Reason or a flag on EmulationAbort) so that halt, limits, timeout, policy abort and user stop still skip hooks. After an EXIT abort, skip the remaining entry points and queued tasks but run vm.scheduler.runShutdownHooks() under guarded(...) as the '(shutdown hooks)' run, still subject to the instruction/time limits. A System.exit called inside a hook must simply end that hook, not recurse (the real JVM would block). Make sure an exit raised on a non-main guest thread takes the same path. deleteOnExit: record the paths in SimFile.deleteOnExit; after the hooks, on exit or normal completion but not on halt, delete them from the virtual disk with a file.delete event (the dropped/ artifact copy should stay).
-- **Also found as:** System.exit() does not run shutdown hooks, and Runtime.removeShutdownHook() does not remove
-
 ### 3. Arguments of blocked and phantom JDK calls are not in the report, and each method is reported once
 
 - **Size:** small
 - **What an analyst loses:** Behaviour not recorded. The report says a call happened but not with what: the URL given to Desktop.browse, the file given to Desktop.open, the text put on the clipboard (a clipper's replacement wallet address), the keys and values written with Preferences.put (registry persistence/config), the script passed to ScriptEngine.eval, the text of a decoy JOptionPane, Logger messages, Robot key presses. Later calls to the same method produce no event.
 - **Evidence:** Probes P11.java, P13.java, P19.java (emulator only). P11 report JSON searched for 'bc1qattackeraddress' (clipboard StringSelection), 'example.com/landing' (Desktop.browse), 'file corrupted' (showMessageDialog), 'x.pdf' (Desktop.open): none present. Events are e.g. {"category":"policy","action":"phantom-call","data":{"method":"java/awt/Desktop.browse(Ljava/net/URI;)V"}}. P19: script '1+2' given to ScriptEngine.eval absent; eval returns null. Code: src/main/java/dev/javabyte/vm/InvocationRouter.java line 719 `vm.events.addOnce(type + name + desc, "policy", "phantom-call", "method", ...)` and line 739 for policy.blocked: no argument data, once per signature.
 - **Fix:** As suggested, with safeguards. (1) blocked(owner, name, desc, kind) receives no arguments today; thread the argument array through its roughly 15 call sites and through phantomCall. (2) Build the preview only from values that are safe to print without running code: String/CharSequence, boxed primitives, enums, byte[]/char[] (length plus prefix), java.net.URI/URL, SimFile/SimPath, Class names; for guest instances and other objects print the class name only. Never call a guest toString() from the reporter (it would run sample code and could recurse), and never call methods on real host objects other than those value types. Cut at trace.previewLength. (3) Do not key addOnce purely on the argument text, since a loop (Robot.mouseMove, Logger.info) would flood the category.
-
-### 4. SecureRandom.setSeed is ignored: the SHA1PRNG 'key from password' idiom yields the wrong key
-
-- **Size:** small
-- **What an analyst loses:** Sample stops early or decrypts garbage. The classic idiom KeyGenerator.getInstance("AES") + SecureRandom.getInstance("SHA1PRNG") + sr.setSeed(password) + kg.init(128, sr) is deterministic on a real JVM; the emulator returns a different key, so an embedded config/C2 URL encrypted that way fails with BadPaddingException (or the wrong plaintext) and the network stage never runs. The crypto.cipher-init event also shows a key that is not the real one.
-- **Evidence:** Probe C03.java, run on both. Real JVM: 'sha1prng seeded keygen = 2470c0c06dee42fd1618bb99005adca2', 'sha1prng seeded bytes = d50ac288b90ede2e 823853623', 'sha1prng provider = 69a7bae3'. Emulator: '14bb3f971c80d8a55b7b36de93e6d54c', '13bd8739dbe09499 -2008023865', '4f06ffeb'. Code: src/main/java/dev/javabyte/env/SimSecureRandom.java has empty setSeed(long)/setSeed(byte[]) ('Ignored'), and RandomStubs maps every SecureRandom.getInstance/<init> to it. No event marks it. (A follow-up probe that decrypts a real-JVM ciphertext was not run; the key mismatch above is the evidence.)
-- **Fix:** The suggested fix is sound and opens nothing: a host SHA1PRNG seeded before its first nextBytes uses no host entropy. Three details to add. (1) SimSecureRandom's superclass constructor already calls setSeed(long) while its fields are null, so guard for that. (2) Keep generateSeed() on the Random source and never forward it to the delegate, because that would draw host entropy. (3) Apply the new SecureRandom(byte[]) case only to the Windows Java 8 profile; on Linux (NativePRNG) or Java 9+ on Windows (DRBG) a real JVM is not deterministic there. Size small is right.
-- **Also found as:** SecureRandom.setSeed is ignored, so the "SHA1PRNG seeded with a password" key-derivation idiom yields the wrong AES key
-
-### 5. HttpURLConnection: request body written after connect() is lost and not recorded
-
-- **Size:** small
-- **What an analyst loses:** Behaviour not recorded and the server reply logic sees a body-less request. The very common order setDoOutput(true); connect(); getOutputStream().write(body); getResponseCode() produces a net.http event with no requestBody at all; the exfiltrated data never appears in the report or under network/.
-- **Evidence:** Probe P10.java (emulator only, config cfg10.yaml), case 'connect() then write body': body 'BODY-AFTER-CONNECT stolen=data'. Emulator event: net.http {method: POST, url: http://c2.example.com/upload1, requestHeaders: {Content-Type=text/plain}, responseStatus: 200} with no requestBodySize/Preview/File, and the string appears nowhere in the report. A real JVM only opens the TCP connection in connect() and sends headers+body when the response is requested. Code: SimHttpConnection.connect() calls exchange.response(method), which performs the whole exchange immediately; later writes go into a buffer nobody reads.
-- **Fix:** Make connect() set connected=true without running the exchange, in both SimHttpConnection and Plain. Two corrections. (1) connect() must still fail where a real connect would: in offline mode (and under any future per-host failure rule) resolve and throw there, and record it. (2) Do not report an unfinished exchange at end of run as a sent request. On a real JVM in the default non-streaming mode the buffered body is only sent when the response is requested, so label it as 'connected, request never sent' (or record a net.connect); only setFixedLengthStreamingMode/setChunkedStreamingMode bodies really go out. Size small.
 
 ### 6. Cipher parameters and inputs an analyst needs are not recorded: plaintext on encrypt, generated IV, AlgorithmParameters IV, ChaCha20 nonce/counter, GCM AAD and tag length
 

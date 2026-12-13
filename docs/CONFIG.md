@@ -246,7 +246,7 @@ JDK methods.
 | --- | --- | --- |
 | `mode` | `deferred` | `deferred`: a started thread first runs when the current one blocks or its time slice ends. `inline`: it runs first, at `start()` |
 | `periodicRuns` | 1 | Times a repeating timer or scheduled task body is run; at least 1 |
-| `runShutdownHooks` | `true` | Run registered shutdown hooks at the end |
+| `runShutdownHooks` | `true` | Run registered shutdown hooks at the end, after `System.exit` too (not after `Runtime.halt`) |
 
 Guest threads are interleaved one at a time. A thread is switched out when it blocks and after
 a fixed number of instructions, so the order is the same on every run with the same config.

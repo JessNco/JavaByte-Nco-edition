@@ -99,6 +99,11 @@ public final class Scheduler {
     private int fruitlessPolls;
     /** An abort or defect raised on a carrier that must end the whole run; rethrown on main. */
     private Throwable pendingFatal;
+    /** Set by {@code System.exit}, cleared by {@code Runtime.halt}: whether a stopped run still owes its shutdown hooks. */
+    public boolean exitRequested;
+    private boolean inShutdown;
+    /** Threads that were waiting for a turn when {@code System.exit} was called; see {@link #runShutdownHooks}. */
+    private final Deque<Carrier> setAside = new ArrayDeque<>();
     private boolean shuttingDown;
 
     Scheduler(VirtualMachine vm) {
@@ -248,6 +253,20 @@ public final class Scheduler {
 
     public void addShutdownHook(String label, Object key, Runnable body) {
         shutdownHooks.add(new Carrier(label, key, body));
+    }
+
+    /**
+     * Takes a registered shutdown hook back, as {@code Runtime.removeShutdownHook} does.
+     *
+     * @return true if the thread object was a registered hook
+     */
+    public boolean removeShutdownHook(Object key) {
+        return shutdownHooks.removeIf(hook -> hook.key == key);
+    }
+
+    /** True while the shutdown hooks are running. */
+    public boolean inShutdown() {
+        return inShutdown;
     }
 
     /**
@@ -468,6 +487,12 @@ public final class Scheduler {
             // may unblock this one, so "forever" is only certain when there is none.
             if (runnable.isEmpty() || (pollWasFruitless() && !anyTimedWaiter())) {
                 fruitlessPolls = 0;
+                if (!setAside.isEmpty()) {
+                    // A shutdown hook is waiting, perhaps for a thread that was running at exit.
+                    runnable.addAll(setAside);
+                    setAside.clear();
+                    continue;
+                }
                 throw new EmulationAbort(EmulationAbort.Reason.BLOCKED, what + " would block forever");
             }
             yieldToOthers(what);
@@ -638,14 +663,36 @@ public final class Scheduler {
         rethrowPendingFatal();
     }
 
-    /** Runs registered shutdown hooks, once, at the end of the run. */
+    /**
+     * Runs registered shutdown hooks, once, at the end of the run.
+     *
+     * <p>After {@code System.exit} the threads that were still waiting for a turn are left
+     * where they are: a real JVM ends when its hooks have finished, whatever its other threads
+     * were doing, so letting them run on would report behaviour that never happens. They are
+     * given their turns again only if a hook waits for one of them (a hook that joins a worker
+     * thread), and only until the hooks have finished.
+     */
     public void runShutdownHooks() {
-        while (!shutdownHooks.isEmpty()) {
-            Carrier hook = shutdownHooks.poll();
-            all.add(hook);
-            runnable.addLast(hook);
+        inShutdown = true;
+        if (exitRequested) {
+            setAside.addAll(runnable);
+            runnable.clear();
         }
-        drain();
+        List<Carrier> hooks = new ArrayList<>(shutdownHooks);
+        shutdownHooks.clear();
+        all.addAll(hooks);
+        runnable.addAll(hooks);
+        if (!exitRequested) {
+            drain();
+            return;
+        }
+        // The JVM is gone once the last hook has finished, so that is where this stops too.
+        while (!runnable.isEmpty() && hooks.stream().anyMatch(hook -> !hook.finished)) {
+            yieldToOthers("shutdown hooks");
+        }
+        runnable.clear();
+        setAside.clear();
+        rethrowPendingFatal();
     }
 
     /**

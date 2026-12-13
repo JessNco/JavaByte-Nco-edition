@@ -399,8 +399,15 @@ public final class Emulator {
                 control.entryStarted(entryLabel(entry, mainClass));
                 stopped = runEntry(vm, entry, mainClass, report);
             }
-            if (!stopped && vm.config.threads.runShutdownHooks) {
-                guarded(vm, report, "(shutdown hooks)", vm.scheduler::runShutdownHooks);
+            // System.exit stops the entry points but not the hooks: self-deletion and relaunch
+            // code is often put there. Runtime.halt, a limit or a stop request skip them.
+            boolean exited = stopped && vm.scheduler.exitRequested;
+            if (!stopped || exited) {
+                boolean hooksStopped = vm.config.threads.runShutdownHooks
+                        && guarded(vm, report, "(shutdown hooks)", vm.scheduler::runShutdownHooks);
+                if (!hooksStopped) {
+                    vm.env.files.deleteMarkedOnExit();
+                }
             }
         } finally {
             vm.scheduler.shutdown();

@@ -40,9 +40,11 @@ public interface RunListener {
      * Something the run asks before doing it.
      *
      * @param id the number to answer with, counted from 1 within the run
-     * @param kind what sort of thing is asked; {@code remote-jar} is the only one so far
-     * @param subject what exactly: for {@code remote-jar} the archive's web address. It is
-     *                text the sample wrote, so it is untrusted
+     * @param kind what sort of thing is asked: {@code remote-jar-download} (fetch an archive
+     *             named in a {@code jar:} link from the real server) or {@code
+     *             remote-jar-simulated} (take it from the configuration's web answers)
+     * @param subject what exactly: for both kinds the archive's web address. It is text the
+     *                sample wrote, so it is untrusted
      */
     record Question(int id, String kind, String subject) {}
 

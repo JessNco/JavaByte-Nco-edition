@@ -142,7 +142,7 @@ pub fn RunningScreen() -> impl IntoView {
             <div class="outcome" role="region" aria-labelledby="question-heading">
                 <h3 id="question-heading">{t!("run-question-heading")}</h3>
                 <p>{question_sentence(&question)}</p>
-                <p class="hint">{t!("run-question-remote-jar-note")}</p>
+                <p class="hint">{t!("run-question-note")}</p>
                 <div class="buttons">
                     <button type="button" on:click=move |_| answer(false)>{t!("run-question-deny")}</button>
                     <button type="button" on:click=move |_| answer(true)>{t!("run-question-allow")}</button>
@@ -241,9 +241,9 @@ fn progress_sentence(status: &RunStatus) -> String {
 /// A question in words. What it is about is the sample's text, shown as untrusted text is.
 fn question_sentence(question: &javabyte_gui_protocol::stream::Question) -> String {
     let subject = display_text(&question.subject, 300).text;
-    if question.kind == "remote-jar" {
-        t!("run-question-remote-jar", address = subject)
-    } else {
-        t!("run-question-other", kind = display_text(&question.kind, 40).text, subject = subject)
+    match question.kind.as_str() {
+        "remote-jar-download" => t!("run-question-remote-jar-download", address = subject),
+        "remote-jar-simulated" => t!("run-question-remote-jar-simulated", address = subject),
+        _ => t!("run-question-other", kind = display_text(&question.kind, 40).text, subject = subject),
     }
 }

@@ -26,9 +26,15 @@ final class QuestionPrinter implements RunListener {
     /** The question in words. A kind this version does not know is shown as it is. */
     static String wording(Question question) {
         String subject = Text.visible(question.subject());
-        return "remote-jar".equals(question.kind())
-                ? "the sample wants the archive at " + subject + " (a remote jar link). It would come from the "
-                        + "web answers in your config, not from the internet."
-                : question.kind() + ": " + subject + ".";
+        switch (question.kind()) {
+            case "remote-jar-download":
+                return "the sample wants the archive at " + subject + " (a remote jar link). Allowing it DOWNLOADS the "
+                        + "archive from that server over the real internet: the server sees this computer's address.";
+            case "remote-jar-simulated":
+                return "the sample wants the archive at " + subject + " (a remote jar link). It would come from the "
+                        + "web answers in your config; nothing is sent.";
+            default:
+                return question.kind() + ": " + subject + ".";
+        }
     }
 }

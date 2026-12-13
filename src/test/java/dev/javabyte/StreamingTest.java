@@ -195,7 +195,7 @@ class StreamingTest {
         List<JsonNode> questions = result.records().stream().filter(r -> r.get("type").asText().equals("question")).toList();
         assertEquals(4, questions.size(), result.out());
         assertEquals(1, questions.get(0).get("id").asInt());
-        assertEquals("remote-jar", questions.get(0).get("kind").asText());
+        assertEquals("remote-jar-simulated", questions.get(0).get("kind").asText());
         assertEquals("http://c2.stage.test/stage.jar", questions.get(0).get("subject").asText());
         assertEquals("http://mirror.stage.test/copy.jar", questions.get(1).get("subject").asText());
         String printed = result.out();
@@ -226,6 +226,9 @@ class StreamingTest {
         Cli result = cli(stdin, "run", jar.toString(), "-o", temp.resolve("typed").toString(), "--control", "stdin",
                 "-s", "network.remoteJars=ask", "-s", "output.console=quiet");
         answers.interrupt();
+        // No web answer covers the address, so saying yes would be a real download, and the
+        // question says so. (Every answer here is no: this test sends nothing anywhere.)
+        assertTrue(result.err().contains("DOWNLOADS the archive from that server over the real internet"), result.err());
 
         assertEquals(0, result.exitCode(), result.err());
         assertTrue(result.err().contains("Question 1: the sample wants the archive at http://c2.stage.test/stage.jar"), result.err());

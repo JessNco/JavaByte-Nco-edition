@@ -44,7 +44,7 @@ environment:
 
 network:
   mode: respond                 # or offline
-  remoteJars: off               # or ask, or on: jar:http://host/x.jar!/entry links, answered from http below
+  remoteJars: off               # or ask, or on: a real download of jar:http://host/x.jar!/entry archives; see docs/CONFIG.md
   defaultAddress: 203.0.113.10
   dns:
     c2.example.test: 198.51.100.20

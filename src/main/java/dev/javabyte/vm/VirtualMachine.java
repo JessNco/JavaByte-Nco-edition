@@ -244,7 +244,7 @@ public final class VirtualMachine {
      * Asks whoever is watching the run to allow something an option leaves to them, and waits
      * on the emulator thread for the answer.
      *
-     * @param kind what sort of thing is asked, such as {@code remote-jar}
+     * @param kind what sort of thing is asked, such as {@code remote-jar-download}
      * @param subject what exactly, in the sample's own words (a web address, say): untrusted
      * @return true or false as answered; null if there is nobody to ask
      * @throws EmulationAbort if the run was told to end while it waited

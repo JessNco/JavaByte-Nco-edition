@@ -108,9 +108,10 @@ impl Event {
 pub struct Question {
     /// The number to answer with, counted from 1 within the run.
     pub id: u32,
-    /// What sort of thing is asked. `remote-jar` is the only kind so far.
+    /// What sort of thing is asked: `remote-jar-download` (fetch an archive from the real
+    /// server) or `remote-jar-simulated` (take it from the settings' web answers).
     pub kind: String,
-    /// What exactly: for `remote-jar`, the archive's web address. Written by the sample, so
+    /// What exactly: for both kinds, the archive's web address. Written by the sample, so
     /// untrusted.
     pub subject: String,
 }

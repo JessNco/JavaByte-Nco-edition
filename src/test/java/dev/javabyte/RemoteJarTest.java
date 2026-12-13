@@ -23,7 +23,9 @@ import org.junit.jupiter.api.io.TempDir;
 /**
  * {@code network.remoteJars}: what a {@code jar:} link to an archive on a web server gives when
  * fetching is on, and when the person watching the run is asked. The archive is always one the
- * test put in the configuration's web answers; nothing is fetched from anywhere.
+ * test put in the configuration's web answers. The one test of the path to a real download
+ * names a server on this computer, which the download refuses to ask; what the download
+ * itself does is tested in {@code RemoteFetchTest}.
  */
 class RemoteJarTest {
 
@@ -104,8 +106,8 @@ class RemoteJarTest {
 
         assertTrue(report.hasOutcome("completed"), Fixtures.outcomes(report));
         // Each archive is asked about once, though the stage is used five times.
-        assertEquals(List.of("remote-jar http://c2.stage.test/stage.jar", "remote-jar http://mirror.stage.test/copy.jar",
-                "remote-jar http://c2.stage.test/gone.jar", "remote-jar http://c2.stage.test/page.jar"), asked);
+        assertEquals(List.of("remote-jar-simulated http://c2.stage.test/stage.jar", "remote-jar-simulated http://mirror.stage.test/copy.jar",
+                "remote-jar-simulated http://c2.stage.test/gone.jar", "remote-jar-simulated http://c2.stage.test/page.jar"), asked);
         List<String> out = Fixtures.stdout(report);
         assertEquals("config: server=c2.stage.test", out.get(0));
         assertEquals("mirror: java.net.ConnectException: Connection refused: connect", out.get(4));
@@ -155,6 +157,61 @@ class RemoteJarTest {
         assertTrue(report.hasOutcome("stopped"), Fixtures.outcomes(report));
         assertFalse(report.hasOutcome("timeout"), Fixtures.outcomes(report));
         assertTrue(control.waitedNanos() >= 2_000_000_000L);
+    }
+
+    /**
+     * An address no web answer covers is a real download, made by the helper process. The
+     * helper will not ask this computer or a private network, so a sample cannot use an
+     * allowed download to look around the analyst's own network: the server here is never
+     * asked, and the report says why.
+     */
+    @Test
+    void aRealDownloadIsNeverMadeToThisComputerOrAPrivateNetwork() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            asked.incrementAndGet();
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            EmulatorConfig config = config("on");
+            EmulatorConfig.EntryPoint entry = new EmulatorConfig.EntryPoint();
+            entry.args = List.of("jar:http://127.0.0.1:" + server.getAddress().getPort() + "/inside.jar!/config.txt",
+                    "jar:http://10.0.0.7/inside.jar!/config.txt");
+            config.entryPoints.add(entry);
+            Report report = Fixtures.run(config);
+
+            assertTrue(report.hasOutcome("completed"), Fixtures.outcomes(report));
+            List<String> out = Fixtures.stdout(report);
+            assertEquals("another: java.net.ConnectException: Connection refused: connect", out.get(out.size() - 2));
+            assertEquals("another: java.net.ConnectException: Connection refused: connect", out.get(out.size() - 1));
+            List<Event> downloads = Fixtures.events(report, "net", "real-download");
+            assertEquals(2, downloads.size(), downloads.toString());
+            for (Event download : downloads) {
+                assertTrue(String.valueOf(download.data().get("result")).startsWith("refused: the host is this computer or on a private network"),
+                        download.toString());
+                assertEquals("", String.valueOf(download.data().get("requests")));
+            }
+            assertEquals(0, asked.get(), "the local server must not have been asked");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    /** With the network set to offline nothing is downloaded, whatever the option says. */
+    @Test
+    void offlineNeverDownloads() throws Exception {
+        EmulatorConfig config = config("on");
+        config.network.http.clear();
+        config.network.mode = "offline";
+        Report report = Fixtures.run(config);
+
+        assertTrue(report.hasOutcome("completed"), Fixtures.outcomes(report));
+        assertEquals("config: java.net.ConnectException: Connection refused: connect", Fixtures.stdout(report).get(0));
+        assertTrue(Fixtures.events(report, "net", "real-download").isEmpty());
     }
 
     @Test

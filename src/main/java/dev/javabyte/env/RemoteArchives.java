@@ -1,5 +1,6 @@
 package dev.javabyte.env;
 
+import dev.javabyte.fetch.RemoteFetch;
 import dev.javabyte.model.ClassRepository;
 import dev.javabyte.vm.VirtualMachine;
 import java.io.ByteArrayInputStream;
@@ -17,8 +18,10 @@ import java.util.zip.ZipInputStream;
  * URLClassLoader} and {@code jar:} links to an archive on the web. Each distinct archive is
  * unpacked once and becomes one place classes and resources come from.
  *
- * <p>Nothing here reaches a real network. A web address is asked of the {@link
- * NetworkSimulator}, which answers from the configuration and records the request.
+ * <p>A loader's URLs are asked of the {@link NetworkSimulator}, which answers from the
+ * configuration and sends nothing. A remote {@code jar:} link is the one thing that can be
+ * fetched from the real server, and only if {@code network.remoteJars} is {@code on} or the
+ * person said yes; see {@link #fetch}.
  *
  * <p>Fetching and mounting happen on the emulator thread only. {@link #at} may be read from
  * any thread, since {@link SimLoaderSupport} answers JDK code wherever it runs.
@@ -95,6 +98,12 @@ public final class RemoteArchives {
      * asked, no request is made: the attempt is recorded once as {@code net.remote-jar} and the
      * connection is refused.
      *
+     * <p>Where the archive comes from when it is fetched: the configuration's own answer, if
+     * {@code network.http} has a rule for the address (a simulated request, recorded as
+     * {@code net.http}); otherwise the real server, through {@link RemoteFetch} (recorded as
+     * {@code net.real-download}). With {@code network.mode: offline} nothing is downloaded
+     * and the connection fails as every other does.
+     *
      * @param archiveUrl the archive's own address, the part of the link before {@code !/}
      * @param origin how the link was used, for the report
      */
@@ -103,15 +112,36 @@ public final class RemoteArchives {
         if (known != null) {
             return known;
         }
-        String refusal = refusal(archiveUrl);
+        boolean simulated = vm.env.network.isOffline() || vm.env.network.hasHttpRule(archiveUrl);
+        String refusal = refusal(archiveUrl, simulated);
         if (refusal != null) {
             vm.events.addOnce("remote-jar:" + archiveUrl, "net", "remote-jar", "url", archiveUrl, "via", origin,
                     "result", "not fetched: " + refusal);
             throw new ConnectException("Connection refused: connect");
         }
-        NetworkSimulator.HttpResponse response = vm.env.network.http("GET", archiveUrl, Map.of(), new byte[0]);
-        byte[] archive = response.body();
-        boolean served = response.status() < 400;
+        int status;
+        byte[] archive;
+        if (simulated) {
+            NetworkSimulator.HttpResponse response = vm.env.network.http("GET", archiveUrl, Map.of(), new byte[0]);
+            status = response.status();
+            archive = response.body();
+        } else {
+            RemoteFetch.Result result = RemoteFetch.download(archiveUrl, userAgent());
+            status = result.status();
+            archive = result.body();
+            vm.events.add("net", "real-download", "url", archiveUrl, "via", origin,
+                    "requests", String.join(" -> ", result.requests()),
+                    "status", status == 0 ? null : status, "size", archive.length,
+                    "result", result.error() == null ? "answered by the real server" : result.error());
+            if (result.error() != null) {
+                vm.events.add("class", "load-archive", "url", archiveUrl, "via", origin, "found", false, "sha256", null);
+                if (result.error().startsWith("unknown-host")) {
+                    throw new java.net.UnknownHostException(hostOf(archiveUrl));
+                }
+                throw new ConnectException("Connection refused: connect");
+            }
+        }
+        boolean served = status < 400;
         boolean readable = served && isArchive(archive);
         vm.events.add("class", "load-archive", "url", archiveUrl, "via", origin, "found", readable,
                 "sha256", readable ? VirtualMachine.sha256(archive) : null);
@@ -124,15 +154,33 @@ public final class RemoteArchives {
         return mount(archiveUrl, archive, origin);
     }
 
-    /** Why the archive is not to be fetched, or null if it is. */
-    private String refusal(String archiveUrl) {
+    /** What a JVM of the advertised version names itself as, so the request does not name this tool. */
+    private String userAgent() {
+        return "Java/" + vm.env.properties.getProperty("java.version", "1.8.0_361");
+    }
+
+    private static String hostOf(String url) {
+        try {
+            return new java.net.URI(url).getHost();
+        } catch (java.net.URISyntaxException e) {
+            return url;
+        }
+    }
+
+    /**
+     * Why the archive is not to be fetched, or null if it is.
+     *
+     * @param simulated whether the answer would come from the configuration; the question
+     *                  says which, since a real download is the bigger thing to allow
+     */
+    private String refusal(String archiveUrl, boolean simulated) {
         switch (vm.config.network.remoteJars) {
             case "on":
                 return null;
             case "ask": {
                 Boolean answer = answers.get(archiveUrl);
                 if (answer == null) {
-                    answer = vm.ask("remote-jar", archiveUrl);
+                    answer = vm.ask(simulated ? "remote-jar-simulated" : "remote-jar-download", archiveUrl);
                     if (answer == null) {
                         // Not remembered: the next attempt may find somebody to ask.
                         return "network.remoteJars is ask and nobody could be asked";

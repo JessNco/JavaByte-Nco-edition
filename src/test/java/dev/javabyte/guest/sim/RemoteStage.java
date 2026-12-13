@@ -40,6 +40,9 @@ public final class RemoteStage {
         } catch (ClassNotFoundException e) {
             System.out.println("no second stage: " + e.getMessage());
         }
+        for (String another : args) {
+            read("another", another);
+        }
         Runtime.getRuntime().exec("after-remote-stage.exe");
     }
 

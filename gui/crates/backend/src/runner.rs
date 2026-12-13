@@ -854,7 +854,7 @@ mod ending_tests {
     #[test]
     fn a_question_waits_and_its_answer_reaches_the_tool() {
         let mut run = shell(
-            r#"echo '{"type":"question","id":1,"kind":"remote-jar","subject":"http://c2.test/stage.jar"}'; read line; echo "$line" >&2"#,
+            r#"echo '{"type":"question","id":1,"kind":"remote-jar-download","subject":"http://c2.test/stage.jar"}'; read line; echo "$line" >&2"#,
         );
         let started = Instant::now();
         while run.tally().question.is_none() {

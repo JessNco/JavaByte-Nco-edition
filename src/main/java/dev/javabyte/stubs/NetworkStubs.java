@@ -191,7 +191,9 @@ final class NetworkStubs {
 
     /**
      * The simulated connection for a URL: HTTP and HTTPS through the network simulator, file:
-     * from the virtual disk, and jar: entries from the sample. Nothing is fetched for real.
+     * from the virtual disk, and jar: entries from the sample. Nothing is fetched for real, with
+     * one exception the analyst must turn on: a jar: link to an archive on the web
+     * ({@code network.remoteJars}, see {@code RemoteArchives.fetch}).
      */
     private static URLConnection open(VirtualMachine vm, URL url) throws IOException {
         switch (url.getProtocol()) {

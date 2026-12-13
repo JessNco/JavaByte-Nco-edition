@@ -234,7 +234,7 @@
     "type" : "string",
     "default" : "off",
     "allowed" : [ "off", "ask", "on" ],
-    "description" : "Remote jar links (jar:http://host/file.jar!/entry). off: never fetched; the attempt is recorded and fails. ask: you are asked each time a new archive is wanted. on: fetched without asking. A fetch is answered from the web answers set here, like every other request."
+    "description" : "Remote jar links (jar:http://host/file.jar!/entry). off: never fetched; the attempt is recorded and fails. ask: you are asked each time a new archive is wanted. on: fetched without asking. A fetch DOWNLOADS the archive from the real server, unless a web answer set here matches the address or the network behaviour is offline."
   }, {
     "path" : "network.http",
     "type" : "list",

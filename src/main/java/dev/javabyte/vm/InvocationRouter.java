@@ -405,6 +405,13 @@ public final class InvocationRouter {
         if (hook != null) {
             return applyHook(hook, owner + '.' + name + desc, Type.getReturnType(desc));
         }
+        if (receiver instanceof PhantomObject phantom && "java/lang/Class".equals(phantom.type)) {
+            // The literal of a missing class (missingClassLiteral). The stubs for Class work on
+            // a real mirror, and there is none to give them.
+            vm.events.addOnce(phantom.type + name + desc, "policy", "phantom-call",
+                    "method", phantom.type + '.' + name + desc);
+            return placeholderResult(desc);
+        }
         Stub stub = vm.stubs.find(owner, name, desc, vm.host::findClass);
         if (stub != null) {
             return runStub(stub, new CallContext(vm, owner, name, desc, receiver, args, special));
@@ -680,6 +687,18 @@ public final class InvocationRouter {
     private void missingClass(String owner) {
         absentIfPreparedFor(owner);
         vm.events.addOnce(owner, "gap", "missing-class", "class", owner);
+    }
+
+    /**
+     * The class literal ({@code ldc}) of a class that is neither the sample's nor the JDK's.
+     * Treated as every other reference to such a class ({@link #missingClass}): the error where
+     * the code is prepared for it, otherwise the gap and a placeholder. Mods name game classes
+     * by their literal to key an {@code EnumMap} or to log a name; on the real game the
+     * literal resolves, and throwing here stopped the sample where it never stops.
+     */
+    public Object missingClassLiteral(String owner) {
+        missingClass(owner);
+        return new PhantomObject("java/lang/Class");
     }
 
     /** Throws the guest's {@code NoClassDefFoundError} for {@code owner} if the running code is prepared for it. */

@@ -174,6 +174,13 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- The class literal of a missing class (`ldc`, as in `new EnumMap<>(EquipmentSlot.class)`)
+  always threw `NoClassDefFoundError`, unlike every other reference to a missing class, which
+  becomes a placeholder. A mod that named a game class this way in a module's constructor died
+  at start-up, with no `gap.missing-class` to say why. The literal now follows the same rule:
+  the error where the code catches `NoClassDefFoundError` around it (`class.absent`),
+  otherwise `gap.missing-class` and a placeholder whose calls are reported. The error's
+  message now names the class as a JVM does, with slashes. Scenario `missing-class-literal`.
 - A call into a class the analysis does not have now returns an array, never `null`, where it
   returns one. Such a call is most often a game enum's `values()` (Minecraft's `Direction`, for
   example), and a mod that looped over the constants, read their length or switched on one

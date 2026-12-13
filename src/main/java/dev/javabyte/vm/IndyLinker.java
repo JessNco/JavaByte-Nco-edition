@@ -508,10 +508,7 @@ public final class IndyLinker {
                 return methodType(type.getDescriptor());
             }
             Object mirror = vm.types.classMirror(type);
-            if (mirror == null) {
-                throw vm.raise(new NoClassDefFoundError(type.getClassName()));
-            }
-            return mirror;
+            return mirror != null ? mirror : vm.router.missingClassLiteral(type.getInternalName());
         }
         if (constant instanceof Handle handle) {
             return handleFor(handle);

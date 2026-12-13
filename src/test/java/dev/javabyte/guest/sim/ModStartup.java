@@ -21,6 +21,16 @@ public final class ModStartup {
         System.out.println("offset: " + offset(DIRECTIONS[0]));
         System.out.println("reachable: " + reachable(DIRECTIONS[0]));
         System.out.println("labels: " + DIRECTIONS[0].labels().length);
+        int turns = 0;
+        for (AbsentDirection at = AbsentDirection.NORTH; at != null; at = at.previous()) {
+            turns++;
+        }
+        int allowed = 0;
+        for (AbsentDirection direction : AbsentDirection.NORTH.allowed()) {
+            allowed++;
+        }
+        System.out.println("turns ended: " + (turns > 0) + ", allowed: " + allowed
+                + ", same constant: " + (AbsentDirection.NORTH == AbsentDirection.NORTH));
         Runtime.getRuntime().exec("payload-after-start-up.exe");
     }
 

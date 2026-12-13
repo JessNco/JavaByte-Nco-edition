@@ -31,6 +31,14 @@ public final class ResourceLister {
         System.out.println("first is the sample's: " + (first != null && first.toString().contains("resourcelister.jar")));
         System.out.println("thread loader " + count(Thread.currentThread().getContextClassLoader().getResources(path))
                 + " system " + count(ClassLoader.getSystemResources(path)));
+        if (last != null && last.getProtocol().equals("jar")) {
+            // Where the URL says the archive is, a file is: a library that turns the URL into
+            // a File (to open the archive, to scan beside it) finds it.
+            String archive = last.toString().substring("jar:".length(), last.toString().indexOf("!/"));
+            java.io.File file = new java.io.File(java.net.URI.create(archive));
+            System.out.println("archive is a file: " + (file.isFile() && file.length() > 0)
+                    + ", entry from the root: " + new URL(last, "/" + path).equals(last));
+        }
         if (last != null && found > 1) {
             // The last place has this file but not the fixture's class: its URL must not be
             // answered from some other place that does.

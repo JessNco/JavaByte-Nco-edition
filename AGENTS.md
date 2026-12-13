@@ -164,13 +164,14 @@ Useful single events:
   missing (`gap.missing-class`) or that policy does not allow. It was answered with zero, null
   or another placeholder; an array result is never null, and holds one placeholder element
   when the element's class is missing too (a missing enum's `values()`), so a loop over it
-  runs once. Every constant of a missing enum is ordinal 0, so which branch of a `switch` runs
+  runs once; a `List`, `Map`, `Iterator` or `Optional` result is empty. In the sample's own
+  output a placeholder prints as `pkg.Type@hash`. Every constant of a missing enum is ordinal 0, so which branch of a `switch` runs
   is the emulator's choice. The class literal of a missing class is a class object with the
   right name and no members.
 - `class.absent`: `class`, `handledBy`. A class that is neither in the sample nor on the
   class path was referenced by code that catches `NoClassDefFoundError` (or `LinkageError`),
-  and got that error, as on a real JVM. Usually a library testing for an optional dependency (SLF4J 1.7 and its
-  binder). Not a gap; add the library to `classpath` only if you want the other branch run.
+  and got that error, as on a real JVM. Usually a library testing for an optional dependency
+  (SLF4J 1.7 and its binder). Not a gap; add the library to `classpath` only if you want the other branch run.
 - `class.service-loader`: `service`, `providers`. The sample (or a library in it) looked up a
   service with `ServiceLoader`; `providers` lists the classes named in the
   `META-INF/services` files of the sample and its class path, comma-separated, empty when

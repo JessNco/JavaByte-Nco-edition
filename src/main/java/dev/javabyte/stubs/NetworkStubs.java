@@ -199,11 +199,7 @@ final class NetworkStubs {
                 return SimHttpConnection.open(url, vm.env.network);
             case "file": {
                 String path = FileStubs.pathFromFileUrl(url.getPath(), vm.env.windows);
-                // A file of a class-path directory is the analyst's, not on the virtual disk.
-                byte[] data = SimLoaderSupport.resourceAt(vm, url);
-                if (data == null) {
-                    data = vm.env.files.read(path);
-                }
+                byte[] data = vm.env.files.read(path);
                 if (data == null) {
                     throw new FileNotFoundException(path);
                 }

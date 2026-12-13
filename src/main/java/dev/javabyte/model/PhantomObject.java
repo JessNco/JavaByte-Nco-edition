@@ -24,18 +24,44 @@ public final class PhantomObject {
      */
     public final boolean arrayElement;
 
+    /**
+     * How many calls returning the placeholder's own type lie between this one and the first:
+     * {@code root.parent().parent()} is depth 2. A walk along such a chain is ended once it is
+     * deeper than any chain of calls a program writes out by hand.
+     */
+    public final int depth;
+
     public PhantomObject(String type) {
-        this(type, false);
+        this(type, false, 0);
     }
 
     /** @param arrayElement see {@link #arrayElement} */
     public PhantomObject(String type, boolean arrayElement) {
-        this.type = type;
-        this.arrayElement = arrayElement;
+        this(type, arrayElement, 0);
     }
 
+    /**
+     * @param arrayElement see {@link #arrayElement}
+     * @param depth        see {@link #depth}
+     */
+    public PhantomObject(String type, boolean arrayElement, int depth) {
+        this.type = type;
+        this.arrayElement = arrayElement;
+        this.depth = depth;
+    }
+
+    /**
+     * What the sample sees if it prints the object: the form {@code Object.toString} gives an
+     * instance of the class, not a word of the emulator's. Reports mark a placeholder
+     * themselves ({@link #describe}).
+     */
     @Override
     public String toString() {
+        return type.replace('/', '.') + '@' + Integer.toHexString(0x1b6d3586 ^ type.hashCode());
+    }
+
+    /** The placeholder as a report shows it: {@code phantom:} and the class it stands for. */
+    public String describe() {
         return "phantom:" + type;
     }
 }

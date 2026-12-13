@@ -121,24 +121,15 @@ public final class SimLoaderSupport {
      *   <li>A {@code jar:} URL naming an archive that is not known: the first copy of the entry,
      *       as for every {@code jar:} URL before places were told apart. Samples write their
      *       own archive's URL in more than one spelling.
-     *   <li>A {@code file:} URL inside a class-path directory: that directory's file.
      * </ul>
      *
+     * <p>A {@code file:} URL into a class-path directory is not answered here: those files are
+     * on the virtual disk, where every way of reading a file finds them.
+     *
+     * @param url a {@code jar:} URL
      * @return null if there is nothing to read at the URL
      */
     public static byte[] resourceAt(VirtualMachine vm, URL url) {
-        String text = url.toExternalForm();
-        if (url.getProtocol().equals("file")) {
-            for (ClassRepository.Source source : vm.classes.sources()) {
-                if (source.kind() == ClassRepository.SourceKind.DIRECTORY) {
-                    String prefix = locationOrNull(vm, source) + '/';
-                    if (text.startsWith(prefix)) {
-                        return copyFrom(vm, source, text.substring(prefix.length()));
-                    }
-                }
-            }
-            return null;
-        }
         String spec = url.getPath();
         int bang = spec.indexOf("!/");
         if (bang < 0) {

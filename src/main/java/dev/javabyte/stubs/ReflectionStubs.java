@@ -333,7 +333,7 @@ final class ReflectionStubs {
             case "getInterfaces", "getGenericInterfaces": {
                 List<Object> interfaces = new ArrayList<>();
                 for (String iface : cls.node.interfaces) {
-                    interfaces.add(vm.types.classMirror(Type.getObjectType(iface)));
+                    interfaces.add(vm.types.typeMirror(Type.getObjectType(iface)));
                 }
                 return interfaces.toArray();
             }
@@ -600,7 +600,7 @@ final class ReflectionStubs {
             case "getParameterCount":
                 return method.argTypes.length;
             case "getReturnType", "getGenericReturnType":
-                return vm.types.classMirror(method.returnType);
+                return vm.types.typeMirror(method.returnType);
             case "getModifiers":
                 return method.node.access & Modifier.methodModifiers();
             case "getDeclaringClass":
@@ -639,7 +639,7 @@ final class ReflectionStubs {
     private static Object[] mirrorsOf(VirtualMachine vm, Type[] types) {
         Object[] mirrors = new Object[types.length];
         for (int i = 0; i < types.length; i++) {
-            mirrors[i] = vm.types.classMirror(types[i]);
+            mirrors[i] = vm.types.typeMirror(types[i]);
         }
         return mirrors;
     }
@@ -735,7 +735,7 @@ final class ReflectionStubs {
             case "getName":
                 return field.name;
             case "getType", "getGenericType":
-                return vm.types.classMirror(type);
+                return vm.types.typeMirror(type);
             case "getModifiers":
                 return field.access & Modifier.fieldModifiers();
             case "getDeclaringClass":

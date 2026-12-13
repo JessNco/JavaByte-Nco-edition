@@ -12,6 +12,16 @@ public enum AbsentDirection {
         return values();
     }
 
+    /** The direction this one was turned from; null at the start. */
+    public AbsentDirection previous() {
+        return null;
+    }
+
+    /** Every direction a player may face, as a list. */
+    public java.util.List<AbsentDirection> allowed() {
+        return java.util.List.of(values());
+    }
+
     /** Names for this direction in several languages. */
     public String[] labels() {
         return new String[] {name()};

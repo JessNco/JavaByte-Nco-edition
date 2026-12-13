@@ -106,6 +106,14 @@ final class Arrays {
     /** {@code NEWARRAY}: a real primitive array for the JVM's type code. */
     static Object newPrimitive(VirtualMachine vm, int typeCode, int length) {
         checkLength(vm, length);
+        try {
+            return allocatePrimitive(typeCode, length);
+        } catch (OutOfMemoryError tooLarge) {
+            throw outOfMemory(vm, tooLarge);
+        }
+    }
+
+    private static Object allocatePrimitive(int typeCode, int length) {
         switch (typeCode) {
             case Opcodes.T_BOOLEAN: return new boolean[length];
             case Opcodes.T_CHAR: return new char[length];
@@ -122,7 +130,23 @@ final class Arrays {
     /** @param elementType internal class name, or an array descriptor for nested arrays */
     static Object newReference(VirtualMachine vm, String elementType, int length) {
         checkLength(vm, length);
-        return Array.newInstance(vm.types.hostClassOrObject(elementType), length);
+        try {
+            return Array.newInstance(vm.types.hostClassOrObject(elementType), length);
+        } catch (OutOfMemoryError tooLarge) {
+            throw outOfMemory(vm, tooLarge);
+        }
+    }
+
+    /**
+     * An array the analysis JVM has no room for is the sample's {@code OutOfMemoryError}, as on
+     * a real JVM, where code that asks for too much catches it and carries on with less. The
+     * failed allocation used no memory, so the run can go on; without this the error ended the
+     * whole run as a defect of the tool.
+     */
+    private static GuestThrow outOfMemory(VirtualMachine vm, OutOfMemoryError host) {
+        String message = String.valueOf(host.getMessage()).contains("exceeds VM limit")
+                ? "Requested array size exceeds VM limit" : "Java heap space";
+        return vm.raise(new OutOfMemoryError(message));
     }
 
     /** {@code MULTIANEWARRAY}: nested arrays for the leading dimensions that were given sizes. */
@@ -137,7 +161,11 @@ final class Arrays {
                 ? vm.types.hostClassOrObject(remaining.getSort() == Type.OBJECT
                         ? remaining.getInternalName() : remaining.getDescriptor())
                 : vm.types.primitiveClass(remaining);
-        return Array.newInstance(element, dimensions);
+        try {
+            return Array.newInstance(element, dimensions);
+        } catch (OutOfMemoryError tooLarge) {
+            throw outOfMemory(vm, tooLarge);
+        }
     }
 
     private static void checkLength(VirtualMachine vm, int length) {

@@ -174,6 +174,32 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- An exception's causes and suppressed exceptions get a trace the sample may read, as its top
+  already did. They kept the analysis JVM's own: the emulator's frames, the reflection
+  machinery, and the module version of the real JDK (`21.0.x` beside an advertised `1.8.0`).
+- A JDK exception whose message names one of the emulator's classes (a cast or a sort that met
+  a placeholder) is shown to the sample with `java.lang.Object` in its place. A placeholder
+  printed by the sample reads `pkg.Type@hash`, as an object of that class would; reports still
+  mark it `phantom:`. A stub's own `NullPointerException` no longer carries the analysis JVM's
+  description of the emulator's variables.
+- An array the analysis JVM has no room for is the sample's `OutOfMemoryError`; it ended the
+  run as `internal-error`.
+- Missing classes, further: a call on a placeholder that returns one of the JDK's container
+  types (`List`, `Set`, `Map`, `Iterator`, `Optional`, `Stream`) gives an empty one, not
+  `null`; one that returns the placeholder's own type gives another placeholder up to 64 deep
+  and then `null`, so a fluent builder works and a walk to a root ends; a static field keeps
+  its value (an enum constant read twice is the same object, a write is read back, an array
+  field is an array) and a write to one is a gap, not a policy event; a field inherited from a
+  missing superclass reads as zero where it was `null` and a false `gap.invalid-bytecode`;
+  the types of the sample's own members (`getReturnType`, `getParameterTypes`, `getType`,
+  `getInterfaces`) are class objects for missing classes too, not `null`; an array literal or
+  static write in code that catches `NoClassDefFoundError` gets the error.
+- Class-path entries are on the virtual disk where their URLs say they are, so `File`,
+  `JarFile` and NIO find what `getResource` names. A missing class-path entry is a
+  configuration error (exit 2), an entry listed twice (or the sample listed again) is one
+  place. `new URL(jarUrl, "/entry")` keeps the archive, as the JDK's jar handler does. A
+  resource of a jar behind a loader the sample made is found before any class is loaded from
+  it, and the same archive mounted under many URLs is unpacked once.
 - The class literal of a missing class (`ldc`, as in `new EnumMap<>(EquipmentSlot.class)`)
   always threw `NoClassDefFoundError`, unlike every other reference to a missing class, which
   becomes a placeholder. A mod that named a game class this way in a module's constructor died

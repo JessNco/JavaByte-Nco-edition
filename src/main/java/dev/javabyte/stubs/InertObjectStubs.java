@@ -194,7 +194,7 @@ final class InertObjectStubs {
             URL real = switch (ctx.desc) {
                 case "(Ljava/lang/String;)V" -> new URL((String) args[0]);
                 case "(Ljava/net/URL;Ljava/lang/String;)V", "(Ljava/net/URL;Ljava/lang/String;Ljava/net/URLStreamHandler;)V" ->
-                        new URL((URL) args[0], (String) args[1]);
+                        new URL(parsingContext((URL) args[0]), (String) args[1]);
                 case "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V" ->
                         new URL((String) args[0], (String) args[1], (String) args[2]);
                 default -> new URL((String) args[0], (String) args[1], (Integer) args[2], (String) args[3]);
@@ -208,6 +208,17 @@ final class InertObjectStubs {
         // handlers of their own, so both sides are rebuilt on one handler before comparing.
         stubs.on("java/net/URL", "sameFile", ctx -> ctx.arg(0) instanceof URL other
                 && inert(vm, handlers, (URL) ctx.receiver).sameFile(inert(vm, handlers, other)) ? 1 : 0);
+    }
+
+    /**
+     * The context to resolve a relative URL against. A {@code jar:} context is rebuilt on the
+     * JDK's own jar handler first, because that handler's rules for a relative spec are its
+     * own (a spec starting with {@code /} replaces the entry and keeps the archive) and the
+     * inert handler has the general ones. Building the URL only parses it; the result of the
+     * resolution goes back onto an inert handler like every URL the guest builds.
+     */
+    private static URL parsingContext(URL context) throws MalformedURLException {
+        return context != null && "jar".equals(context.getProtocol()) ? new URL(context.toExternalForm()) : context;
     }
 
     /**

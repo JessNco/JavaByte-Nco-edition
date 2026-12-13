@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
@@ -107,14 +108,27 @@ public final class Emulator {
             Manifest manifest = loadSample(vm.classes, samplePath, sampleBytes, "sample");
             java.util.Set<String> taken = new java.util.HashSet<>();
             taken.add(samplePath.getFileName().toString().toLowerCase(java.util.Locale.ROOT));
+            java.util.Set<Path> listed = new java.util.HashSet<>();
+            listed.add(samplePath.toAbsolutePath().normalize());
+            Map<String, Path> besideSample = new LinkedHashMap<>();
             for (String extra : config.classpath) {
                 Path extraPath = Path.of(extra);
+                if (!Files.exists(extraPath)) {
+                    throw new ConfigException("classpath: " + extra + " does not exist");
+                }
+                if (!listed.add(extraPath.toAbsolutePath().normalize())) {
+                    continue; // listed twice, or the sample itself: one place, as on a real class path
+                }
                 boolean directory = Files.isDirectory(extraPath);
+                String name = nameBesideSample(extraPath, taken);
                 loadSample(vm.classes, extraPath, directory ? new byte[0] : Files.readAllBytes(extraPath), "classpath",
-                        new ClassRepository.Source(directory ? ClassRepository.SourceKind.DIRECTORY : ClassRepository.SourceKind.ARCHIVE,
-                                nameBesideSample(extraPath, taken)));
+                        new ClassRepository.Source(directory ? ClassRepository.SourceKind.DIRECTORY : ClassRepository.SourceKind.ARCHIVE, name));
+                besideSample.put(name, extraPath);
             }
             vm.env.initialise(samplePath.getFileName().toString(), sampleBytes);
+            for (Map.Entry<String, Path> entry : besideSample.entrySet()) {
+                mountBesideSample(vm, entry.getKey(), entry.getValue());
+            }
 
             String mainClass = manifest == null ? null : manifest.getMainAttributes().getValue("Main-Class");
             Report report = new Report(config, samplePath, sampleBytes, mainClass, vm);
@@ -268,6 +282,36 @@ public final class Emulator {
             name = "lib" + n + '/' + base;
         }
         return name;
+    }
+
+    /**
+     * Puts a class-path entry on the virtual disk where its resource URLs say it is, so that
+     * the sample finds the same thing whether it opens the URL, turns it into a {@code File}
+     * or opens the archive as a {@code JarFile}. The files are part of the machine, like the
+     * sample itself: not something the sample wrote.
+     *
+     * @param name the entry's name beside the sample, from {@link #nameBesideSample}
+     */
+    private static void mountBesideSample(VirtualMachine vm, String name, Path entry) throws IOException {
+        dev.javabyte.env.VirtualFileSystem disk = vm.env.files;
+        String place = disk.parent(disk.absolute(vm.env.samplePath()));
+        for (String part : name.split("/")) {
+            place = disk.join(place, part);
+        }
+        if (!Files.isDirectory(entry)) {
+            disk.addFile(place, Files.readAllBytes(entry));
+            return;
+        }
+        disk.addDirectory(place);
+        try (Stream<Path> files = Files.walk(entry)) {
+            for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile).sorted()::iterator) {
+                String at = place;
+                for (Path part : entry.relativize(file)) {
+                    at = disk.join(at, part.toString());
+                }
+                disk.addFile(at, Files.readAllBytes(file));
+            }
+        }
     }
 
     /**

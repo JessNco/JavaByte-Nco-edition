@@ -98,7 +98,10 @@ public final class GuestClass {
      * the code is not prepared for the class being absent. It has the class's name, extends
      * {@code Object} and has no members, so it can be compared, used as a map key, printed and
      * asked for its (empty) methods like any class. Like {@link #absentJdkClass} it is never
-     * added to the repository: no lookup by name finds it and nothing is instantiated from it.
+     * added to the repository: no lookup by name finds it, and no real instance is ever made
+     * from it (asking for one gives a placeholder object, as {@code new} on the missing class
+     * does). The class objects of types named by the sample's own members (a return type, a
+     * parameter) are the same objects.
      *
      * @param name internal name of the missing class
      */
@@ -114,11 +117,6 @@ public final class GuestClass {
         org.objectweb.asm.ClassWriter writer = new org.objectweb.asm.ClassWriter(0);
         node.accept(writer);
         return new GuestClass(repository, node, writer.toByteArray(), MISSING_CLASS);
-    }
-
-    /** True for a class object made by {@link #missing}: it stands for a class that is nowhere. */
-    public boolean isMissing() {
-        return MISSING_CLASS.equals(origin);
     }
 
     /** True for a class object made by {@link #absentJdkClass}: a JDK class, not the sample's. */

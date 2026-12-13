@@ -11,6 +11,7 @@ stages:
         - '^offset: 1$'   # every constant of the missing enum is ordinal 0, so the last case written wins; which branch runs is the emulator's choice, not the game's
         - '^reachable: 1$'
         - '^labels: 0$'
+        - '^turns ended: true, allowed: 0, same constant: true$'
       events:
         - {category: gap, action: missing-class, where: {class: 'sim/AbsentDirection$'}, max: 1, because: 'the enum is still reported as missing'}
         - {category: policy, action: phantom-call, where: {method: 'AbsentDirection\.values\(\)'}, because: 'values() is answered by a placeholder, and says so'}

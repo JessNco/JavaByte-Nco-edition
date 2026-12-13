@@ -76,6 +76,7 @@ class ServiceLookupTest {
                 "copies 2",
                 "first is the sample's: true",
                 "thread loader 2 system 2",
+                "archive is a file: true, entry from the root: true",
                 "missing from that jar: FileNotFoundException"), Fixtures.stdout(report).stream().filter(line -> !line.startsWith("url ")).toList());
         // What the sample is told about the library is a file beside the sample, not where the
         // analyst keeps it.

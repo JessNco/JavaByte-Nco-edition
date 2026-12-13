@@ -441,6 +441,17 @@ public final class TypeSystem {
         }
     }
 
+    /**
+     * The class object for a type that a member of a class names: a return type, a parameter, a
+     * field's type, an interface. As {@link #classMirror}, but never null: a class that is
+     * nowhere gets its {@link #missingClassMirror}, so that a sample which lists its own
+     * methods can print and compare the types of all of them.
+     */
+    public Object typeMirror(Type type) {
+        Object mirror = classMirror(type);
+        return mirror != null ? mirror : missingClassMirror(type.getInternalName());
+    }
+
     /** Erases a class mirror to a real class, for JDK APIs that need one (method types, arrays). */
     public Class<?> erase(Object mirror) {
         return mirror instanceof Class<?> cls ? cls : Object.class;

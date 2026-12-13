@@ -593,11 +593,10 @@ public final class InvocationRouter {
             StackTraceElement origin = unchecked.getStackTrace().length > 0 ? unchecked.getStackTrace()[0] : null;
             vm.events.addOnce("stub:" + context.signature() + origin, "gap", "stub-exception",
                     "stub", context.signature(), "exception", unchecked.toString(), "at", String.valueOf(origin));
-            if (unchecked instanceof ClassCastException && String.valueOf(unchecked.getMessage()).contains("dev.javabyte")) {
-                // A cast inside the stub met an object of the emulator's own (a placeholder,
-                // most often). The report has the detail; the sample is not told how the
-                // emulator is built.
-                throw vm.raise(new ClassCastException());
+            if (unchecked instanceof NullPointerException && String.valueOf(unchecked.getMessage()).startsWith("Cannot ")) {
+                // The analysis JVM's description of a null inside the stub: it names the
+                // emulator's own variables, in wording the advertised Java does not have.
+                throw vm.raise(new NullPointerException());
             }
             throw vm.raise(unchecked);
         } catch (Exception checked) {
@@ -698,20 +697,39 @@ public final class InvocationRouter {
         return vm.types.missingClassMirror(owner);
     }
 
-    /** Records that an array type's element class is nowhere; its literal is {@code Object[]}'s. */
+    /**
+     * An array type named in the code (a literal, {@code new Foo[n]}) whose element class is
+     * nowhere: the error where the code is prepared for it, otherwise the gap; the array is
+     * then one of {@code Object}.
+     */
     void missingArrayElement(String element) {
-        vm.events.addOnce(element, "gap", "missing-class", "class", element);
+        missingClass(element);
     }
+
+    /** Static fields of missing classes: what was first read, or last written, by owner and name. */
+    private final java.util.Map<String, Object> missingStatics = new java.util.HashMap<>();
 
     /**
      * A read of a static field of a class that is nowhere: the error where the code is prepared
-     * for it, otherwise the gap and the value a call returning the field's type would get.
+     * for it, otherwise the gap and the value a call returning the field's type would get. The
+     * field keeps that value: an enum constant read twice is the same object both times, and
+     * a write is read back.
      *
      * @param desc the field's descriptor
      */
-    Object missingStatic(String owner, String desc) {
+    Object missingStatic(String owner, String name, String desc) {
         missingClass(owner);
-        return neutralResult("()" + desc);
+        String key = owner + '.' + name;
+        if (!missingStatics.containsKey(key)) {
+            missingStatics.put(key, placeholderResult("()" + desc, null));
+        }
+        return missingStatics.get(key);
+    }
+
+    /** A write to a static field of a class that is nowhere: as {@link #missingStatic}, and kept. */
+    void missingStaticWrite(String owner, String name, Object value) {
+        missingClass(owner);
+        missingStatics.put(owner + '.' + name, value);
     }
 
     /** A call answered by a placeholder: recorded once per method, and given {@link #placeholderResult}. */
@@ -791,8 +809,10 @@ public final class InvocationRouter {
      * once and is reported, and {@code ordinal()} on a placeholder (0) stays in bounds. That
      * element answers its own array-returning calls with an empty array, or code that walks a
      * tree ({@code node.children()}, recursively) would never come to an end. Any other array is
-     * empty. Calls that policy refuses keep null, which is what many JDK methods return on
-     * failure.
+     * empty. A result of one of the JDK's container types is an empty container
+     * ({@link #emptyContainer}), and a result of the placeholder's own type is another
+     * placeholder, up to {@link #OWN_TYPE_CHAIN} deep. Calls that policy refuses keep null,
+     * which is what many JDK methods return on failure.
      *
      * @param receiver the placeholder the call was made on, or null for a static call or a
      *                 call on some other object
@@ -800,7 +820,13 @@ public final class InvocationRouter {
     private Object placeholderResult(String desc, PhantomObject receiver) {
         Type type = Type.getReturnType(desc);
         if (type.getSort() != Type.ARRAY) {
-            return neutralResult(desc);
+            Object neutral = neutralResult(desc);
+            if (neutral instanceof PhantomObject next && receiver != null && next.type.equals(receiver.type)) {
+                // The placeholder's own type again: parent(), next(), or a builder's setX().
+                return receiver.arrayElement || receiver.depth >= OWN_TYPE_CHAIN
+                        ? null : new PhantomObject(next.type, false, receiver.depth + 1);
+            }
+            return neutral == null && type.getSort() == Type.OBJECT ? emptyContainer(type.getInternalName()) : neutral;
         }
         Type element = type.getElementType();
         boolean bottom = receiver != null && receiver.arrayElement;
@@ -810,6 +836,40 @@ public final class InvocationRouter {
             return one;
         }
         return Arrays.newMulti(vm, type.getDescriptor(), new int[] {0});
+    }
+
+    /**
+     * How long a chain of calls that each return the placeholder's own type may get before it
+     * ends in null. Longer than any chain written out by hand (a fluent builder), and short
+     * enough that a loop walking to a root or the end of a list ends at once.
+     */
+    private static final int OWN_TYPE_CHAIN = 64;
+
+    /**
+     * For a call on a placeholder that returns one of the JDK's container types: an empty one,
+     * for the reason arrays are never null. The sample goes on to loop over the result, and a
+     * loop over nothing says more about it than a {@code NullPointerException} does. Null for
+     * every other type.
+     */
+    private static Object emptyContainer(String type) {
+        switch (type) {
+            case "java/util/Iterator":
+                return java.util.Collections.emptyIterator();
+            case "java/util/Enumeration":
+                return java.util.Collections.emptyEnumeration();
+            case "java/lang/Iterable", "java/util/Collection", "java/util/List":
+                return new java.util.ArrayList<>();
+            case "java/util/Set":
+                return new java.util.LinkedHashSet<>();
+            case "java/util/Map":
+                return new java.util.LinkedHashMap<>();
+            case "java/util/Optional":
+                return java.util.Optional.empty();
+            case "java/util/stream/Stream":
+                return java.util.stream.Stream.empty();
+            default:
+                return null;
+        }
     }
 
     /**

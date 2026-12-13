@@ -174,6 +174,21 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- A `jar:` link to an archive on a web server (`jar:http://host/stage.jar!/entry`, also as a
+  `URLClassLoader` URL) was neither fetched nor recorded, and a sample holding a file at the
+  same entry path was handed its own file. The new option `network.remoteJars` decides what
+  such a link does. `off`, the default: nothing is fetched, the attempt is recorded once for
+  each archive as `net.remote-jar`, and the sample gets a refused connection. `ask`: the run
+  waits and asks, once for each archive address. `on`: fetched without asking. A fetch is a
+  request to the simulated network (`net.http`), answered from the `network.http` rules;
+  nothing is downloaded from the internet. The archive is unpacked once by its SHA-256,
+  saved under `loaded-archives/`, and an entry is read from it only. Under `ask` the question
+  goes to the person at the terminal, to the program driving the run (`question` records in
+  the event stream, answered with `allow N` or `deny N` on `--control stdin`), or to the
+  desktop app's Running screen; the time limit does not run while a question waits. A run
+  with nobody to ask, and a run in Windows Sandbox (whose input carries only `stop`; the
+  app passes `--no-questions`), fetches nothing and says so. This was entry 12 of
+  `docs/GAPS.md`.
 - The eight findings the audit of 13 December left for later (they are gone from
   `docs/GAPS.md`):
   - The connection of a `jar:` URL is a `java.net.JarURLConnection`, so the usual way to find

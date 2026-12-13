@@ -30,6 +30,22 @@ public interface RunListener {
     /** One entry point, or the queued work after it, has ended. */
     default void entryFinished(Report.Run run) {}
 
+    /**
+     * The run is waiting for a yes or no, which {@link RunControl#answer} gives. Sent only
+     * when the front end has said it answers questions ({@link RunControl#answerQuestions}).
+     */
+    default void question(Question question) {}
+
+    /**
+     * Something the run asks before doing it.
+     *
+     * @param id the number to answer with, counted from 1 within the run
+     * @param kind what sort of thing is asked; {@code remote-jar} is the only one so far
+     * @param subject what exactly: for {@code remote-jar} the archive's web address. It is
+     *                text the sample wrote, so it is untrusted
+     */
+    record Question(int id, String kind, String subject) {}
+
     /** A snapshot of a run in progress. */
     record Progress(long elapsedMillis, long instructions, String entry, long events, Map<String, Integer> eventCounts) {}
 }

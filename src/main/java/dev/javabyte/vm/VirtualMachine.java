@@ -68,6 +68,8 @@ public final class VirtualMachine {
     private volatile EmulationAbort.Reason cancelReason;
     /** Called at every checkpoint on the emulator thread; used for progress reports. */
     private Runnable checkpointHook = () -> {};
+    /** Who answers {@link #ask}; by default nobody. */
+    private java.util.function.BiFunction<String, String, Boolean> asker = (kind, subject) -> null;
     /** The JDK call in progress, for diagnosing a run that blocks inside real code. */
     private volatile String hostCallInProgress;
     private Throwable escapingGuestException;
@@ -221,6 +223,42 @@ public final class VirtualMachine {
 
     public void setCheckpointHook(Runnable hook) {
         this.checkpointHook = hook;
+    }
+
+    /** True once the run has been told to end: a stop request or the time limit. */
+    public boolean cancelled() {
+        return cancelReason != null;
+    }
+
+    /**
+     * Sets who answers the questions of {@link #ask}. Without one nobody is asked.
+     *
+     * @param asker given the kind of question and what it is about; returns the answer, or null
+     *              if nobody could be asked
+     */
+    public void setAsker(java.util.function.BiFunction<String, String, Boolean> asker) {
+        this.asker = asker;
+    }
+
+    /**
+     * Asks whoever is watching the run to allow something an option leaves to them, and waits
+     * on the emulator thread for the answer.
+     *
+     * @param kind what sort of thing is asked, such as {@code remote-jar}
+     * @param subject what exactly, in the sample's own words (a web address, say): untrusted
+     * @return true or false as answered; null if there is nobody to ask
+     * @throws EmulationAbort if the run was told to end while it waited
+     */
+    public Boolean ask(String kind, String subject) {
+        Boolean answer = asker.apply(kind, subject);
+        // A run told to end while it waited ends here, not at the next checkpoint: a short
+        // sample would otherwise carry on to its end as if the question had been refused.
+        EmulationAbort.Reason cancel = cancelReason;
+        if (cancel != null) {
+            throw new EmulationAbort(cancel, (cancel == EmulationAbort.Reason.STOPPED ? "stop requested" : "wall-clock limit reached")
+                    + whereNow());
+        }
+        return answer;
     }
 
     public void enterHostCall(String owner, String name) {

@@ -12,7 +12,7 @@
 use javabyte_gui_protocol::inspect::Inspection;
 use javabyte_gui_protocol::report::describe_outcome;
 use javabyte_gui_protocol::schema::Schema;
-use javabyte_gui_protocol::stream::{self, Finish, Progress, RunResult, Start, StreamRecord};
+use javabyte_gui_protocol::stream::{self, Finish, Progress, Question, RunResult, Start, StreamRecord};
 use javabyte_gui_protocol::validate::Validation;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -178,6 +178,11 @@ impl Launcher {
         let mut args: Vec<std::ffi::OsString> = vec!["run".into(), sample.clone().into(), "-o".into(), request.output.clone().into()];
         // The stream already carries the results; the text summary would only fill stderr.
         args.extend(["--events", "jsonl", "--progress", "--control", "stdin", "-s", "output.console=quiet"].map(Into::into));
+        if self.uses_windows_sandbox() {
+            // The add-on can pass a stop into Windows Sandbox but not an answer, so the tool
+            // must not wait for one: an option set to "ask" then behaves as "off".
+            args.push("--no-questions".into());
+        }
         if let Some(config) = &request.config {
             args.push("-c".into());
             args.push(config.clone().into());
@@ -502,6 +507,9 @@ pub struct Tally {
     pub finish: Option<Finish>,
     /// Lines that could not be read, with the reason. Should stay empty.
     pub unreadable: Vec<String>,
+    /// The question the run is waiting on, until [`Run::answer`] answers it. The tool asks
+    /// one at a time.
+    pub question: Option<Question>,
 }
 
 impl Tally {
@@ -515,7 +523,11 @@ impl Tally {
             }
             StreamRecord::Progress(progress) => self.progress = Some(progress.clone()),
             StreamRecord::Entry(entry) => self.entries.push(entry.clone()),
-            StreamRecord::Finish(finish) => self.finish = Some((**finish).clone()),
+            StreamRecord::Question(question) => self.question = Some(question.clone()),
+            StreamRecord::Finish(finish) => {
+                self.question = None;
+                self.finish = Some((**finish).clone());
+            }
             StreamRecord::Unknown => {}
         }
     }
@@ -588,6 +600,23 @@ impl Run {
                 .write_all(b"stop\n")
                 .and_then(|_| stdin.flush())
                 .map_err(|e| javabyte_gui_protocol::t!("error-stop-not-sent", detail = e.to_string())),
+            None => Ok(()),
+        }
+    }
+
+    /// Answers the question the run is waiting on. An answer to any other question is not
+    /// sent: the person saw a different one.
+    pub fn answer(&mut self, id: u32, allow: bool) -> Result<(), String> {
+        if self.tally.question.as_ref().is_none_or(|waiting| waiting.id != id) {
+            return Ok(());
+        }
+        self.tally.question = None;
+        let line = format!("{} {id}\n", if allow { "allow" } else { "deny" });
+        match self.stdin.as_mut() {
+            Some(stdin) => stdin
+                .write_all(line.as_bytes())
+                .and_then(|_| stdin.flush())
+                .map_err(|e| javabyte_gui_protocol::t!("error-answer-not-sent", detail = e.to_string())),
             None => Ok(()),
         }
     }
@@ -819,6 +848,28 @@ mod ending_tests {
 
     /// A process that ignores both stop and the end of its input is still ended, soon after
     /// the grace.
+    /// A question in the stream is kept until it is answered, and the answer goes to the
+    /// tool as `allow N` or `deny N`. An answer to a question that is not the one waiting is
+    /// not sent.
+    #[test]
+    fn a_question_waits_and_its_answer_reaches_the_tool() {
+        let mut run = shell(
+            r#"echo '{"type":"question","id":1,"kind":"remote-jar","subject":"http://c2.test/stage.jar"}'; read line; echo "$line" >&2"#,
+        );
+        let started = Instant::now();
+        while run.tally().question.is_none() {
+            run.poll();
+            assert!(started.elapsed() < Duration::from_secs(20), "the question did not arrive");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(run.tally().question.as_ref().unwrap().subject, "http://c2.test/stage.jar");
+        run.answer(7, true).unwrap();
+        assert!(run.tally().question.is_some(), "still waiting: 7 is not the question asked");
+        run.answer(1, false).unwrap();
+        assert!(run.tally().question.is_none());
+        assert_eq!(end_by_polling(&mut run).stderr.trim(), "deny 1");
+    }
+
     #[test]
     fn a_run_that_ignores_stop_is_ended_after_the_grace() {
         let mut run = shell("exec sleep 30 </dev/null");
@@ -863,6 +914,9 @@ mod isolation_tests {
     #[test]
     fn a_windows_sandbox_run_maps_folders_and_stages_the_sample() {
         let sandbox = launcher(RunIsolation::WindowsSandbox("/opt/jb/sandbox/javabyte-sandbox.exe".into()));
+        // Only a stop can be passed into Windows Sandbox, so the tool is told not to ask.
+        assert!(sandbox.run_arguments(&request()).iter().any(|a| a == "--no-questions"));
+        assert!(!launcher(RunIsolation::None).run_arguments(&request()).iter().any(|a| a == "--no-questions"));
         let args = args(&sandbox.run_command(&request(), &["run".as_ref()]).unwrap());
         assert_eq!(args[0], "windows-sandbox");
         let maps: Vec<&str> = args.windows(2).filter(|w| w[0] == "--map").map(|w| w[1].as_str()).collect();

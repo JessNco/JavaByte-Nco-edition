@@ -159,6 +159,79 @@ class StreamingTest {
         assertEquals("finish", finish.get("type").asText());
     }
 
+    /**
+     * With {@code network.remoteJars=ask} the stream carries a question for each remote archive
+     * the sample wants, and the run waits for {@code allow N} or {@code deny N} on standard
+     * input. The archive comes from the config's web answers.
+     */
+    @Test
+    void questionsAreAskedInTheStreamAndAnsweredOnStdin() throws Exception {
+        Path stage = Fixtures.rawJar(temp.resolve("served.jar"), null, Map.of("config.txt", "server=c2.stage.test".getBytes(StandardCharsets.US_ASCII)));
+        Path jar = Fixtures.jar(Files.createTempDirectory(temp, "remote"), Map.of(), dev.javabyte.guest.sim.RemoteStage.class);
+        Path config = temp.resolve("ask.yaml");
+        Files.writeString(config, "network:\n  remoteJars: ask\n  http:\n    - {url: '\\.jar$', bodyFile: '" + stage + "'}\n");
+        PipedOutputStream feed = new PipedOutputStream();
+        PipedInputStream stdin = new PipedInputStream(feed);
+        // The answers are repeated until the run ends: an answer to a question not yet asked
+        // is ignored, and this test cannot see the stream while the run is going.
+        Thread answers = new Thread(() -> {
+            try {
+                while (true) {
+                    feed.write("allow 1\ndeny 2\nallow 3\nnonsense 4\ndeny 4\n".getBytes(StandardCharsets.UTF_8));
+                    feed.flush();
+                    Thread.sleep(50);
+                }
+            } catch (Exception closed) {
+                // The run ended and the pipe was closed.
+            }
+        });
+        answers.setDaemon(true);
+        answers.start();
+        Cli result = cli(stdin, "run", jar.toString(), "-c", config.toString(), "-o", temp.resolve("asked").toString(),
+                "--events", "jsonl", "--control", "stdin", "-s", "output.console=quiet");
+        answers.interrupt();
+
+        assertEquals(0, result.exitCode(), result.err());
+        List<JsonNode> questions = result.records().stream().filter(r -> r.get("type").asText().equals("question")).toList();
+        assertEquals(4, questions.size(), result.out());
+        assertEquals(1, questions.get(0).get("id").asInt());
+        assertEquals("remote-jar", questions.get(0).get("kind").asText());
+        assertEquals("http://c2.stage.test/stage.jar", questions.get(0).get("subject").asText());
+        assertEquals("http://mirror.stage.test/copy.jar", questions.get(1).get("subject").asText());
+        String printed = result.out();
+        assertTrue(printed.contains("config: server=c2.stage.test"), "the allowed archive was read: " + printed);
+        assertTrue(printed.contains("mirror: java.net.ConnectException"), "the refused one was not: " + printed);
+        assertTrue(printed.contains("refused when asked"), printed);
+    }
+
+    /** Without an event stream the question is shown on standard error, with the sample's text made safe. */
+    @Test
+    void withoutAStreamTheQuestionIsPrintedForThePersonTyping() throws Exception {
+        Path jar = Fixtures.jar(Files.createTempDirectory(temp, "remote"), Map.of(), dev.javabyte.guest.sim.RemoteStage.class);
+        PipedOutputStream feed = new PipedOutputStream();
+        PipedInputStream stdin = new PipedInputStream(feed);
+        Thread answers = new Thread(() -> {
+            try {
+                while (true) {
+                    feed.write("deny 1\ndeny 2\ndeny 3\ndeny 4\n".getBytes(StandardCharsets.UTF_8));
+                    feed.flush();
+                    Thread.sleep(50);
+                }
+            } catch (Exception closed) {
+                // The run ended and the pipe was closed.
+            }
+        });
+        answers.setDaemon(true);
+        answers.start();
+        Cli result = cli(stdin, "run", jar.toString(), "-o", temp.resolve("typed").toString(), "--control", "stdin",
+                "-s", "network.remoteJars=ask", "-s", "output.console=quiet");
+        answers.interrupt();
+
+        assertEquals(0, result.exitCode(), result.err());
+        assertTrue(result.err().contains("Question 1: the sample wants the archive at http://c2.stage.test/stage.jar"), result.err());
+        assertTrue(result.err().contains("Answer 'allow 1' or 'deny 1'."), result.err());
+    }
+
     @Test
     void endOfInputAlsoStops() throws IOException {
         // The program that started the run has gone; nobody would read the rest.

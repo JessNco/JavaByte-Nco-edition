@@ -24,7 +24,7 @@ No screens change in this phase. The Running screen keeps its pretend data until
 | --- | --- | --- |
 | 1 | `javabyte schema --json` | Every config option: key path, type, default, allowed values, whether it repeats, and a one-line description |
 | 2 | `javabyte validate [-c FILE] [-s KEY=VALUE]... [--json]` | All problems at once, each with its key path. Exit code 0 if valid, 2 if not |
-| 3 | `run --events jsonl` | One JSON object per line on standard output as things happen: `start`, `event`, `progress`, `entry`, `finish`. The text summary goes to standard error instead |
+| 3 | `run --events jsonl` | One JSON object per line on standard output as things happen: `start`, `event`, `progress`, `entry`, `question` (when an option is set to `ask`), `finish`. The text summary goes to standard error instead |
 | 4 | `run --progress` | A progress line about every half second: elapsed time, instructions, current entry point, events by category. In the event stream as `progress` records; otherwise on standard error |
 | 5 | Graceful stop | `run --control stdin`: the line `stop`, or the end of input, ends the run with outcome `stopped` and the report is still written. Ctrl+C does the same in every run |
 | 6 | `trace.log` written as it happens | Each line reaches the file before the next event, so the trace survives a killed run |

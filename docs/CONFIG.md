@@ -152,6 +152,7 @@ itself is present at `samplePath`.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `mode` | `respond` | `respond`: connections succeed. `offline`: they fail as on an unplugged machine |
+| `remoteJars` | `off` | What a `jar:` link to an archive on a web server does; see below |
 | `http` | `[]` | Canned HTTP answers |
 | `sockets` | `[]` | Bytes a raw socket receives after connecting |
 | `dns` | `{}` | Host name to IPv4 address |
@@ -162,6 +163,30 @@ itself is present at `samplePath`.
 `defaultAddress`, `localAddress` and every `dns` value must be IPv4 dotted quads (four parts,
 0-255). `macAddress` must be six two-digit hex octets separated by `:` or `-`. A run with any
 other value stops before it starts, naming the key, and `javabyte validate` lists it.
+
+`remoteJars` decides what happens when the sample opens a link such as
+`jar:http://host/stage.jar!/config.txt`, or gives a `URLClassLoader` the URL
+`jar:http://host/stage.jar!/`. YAML reads a bare `off` or `on` as false or true; the tool
+takes either spelling to mean the word.
+
+| Value | What happens |
+| --- | --- |
+| `off` | Nothing is fetched. The attempt is recorded once for each archive as `net.remote-jar`, with the address, and the sample gets a refused connection |
+| `ask` | The run waits and asks you, once for each archive address. Yes is as `on`, no is as `off`. The time limit does not run while it waits |
+| `on` | The archive is fetched without asking |
+
+A fetch is a request to the simulated network like every other: it is recorded as
+`net.http`, and the archive is the body of the matching `http` rule (use `bodyFile` or
+`bodyBase64`). Nothing is downloaded from the internet. The archive is unpacked once however
+many links and addresses name it, saved under `loaded-archives/`, and its classes can then be
+loaded. An entry is read from that archive only. A status of 400 or more, or a body that is
+no archive, fails as it would on a JVM.
+
+Who is asked under `ask`: the person at the terminal, when the run was started from one; the
+program that started the run with `--control stdin`, which gets a `question` record in the
+event stream (or a line on standard error) and answers `allow N` or `deny N`; the desktop
+app's window. A run with none of these has nobody to ask, fetches nothing, and says so in
+the `net.remote-jar` event.
 
 `http[]`: `url` is a regular expression searched for in the full URL; the first matching rule
 wins. Set `status`, `headers`, and one of `body`, `bodyBase64`, `bodyFile`. With no matching rule

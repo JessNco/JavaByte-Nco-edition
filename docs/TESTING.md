@@ -28,7 +28,7 @@ of reported behaviour do need stated expectations; those are written as data, no
 mvn verify
 ```
 
-That runs everything that needs no malware and no Python: about 280 tests in a couple of minutes.
+That runs everything that needs no malware and no Python: about 290 tests in a couple of minutes.
 It also writes a coverage report to `target/site/jacoco/index.html`.
 
 | To run | Command |
@@ -53,17 +53,18 @@ and CI fails if the committed copy drifts from what the tool produces.
 | --- | --- | --- |
 | `DifferentialTest` | 6 | Language features, the JDK boundary, threads, stack-trace-keyed decryption, reflection, method handles, proxies and executors, and `clone()` and the atomic field updaters print exactly what a real JVM prints, with no gap events |
 | `BytecodeTest` | 8 | Bytecode the Java compiler never emits: every stack-shuffling form, JSR/RET, wide instructions, obfuscator-style `invokedynamic`, arrays cloned through `Object.clone` as Kotlin and shrinkers write it; and that unverifiable code becomes a `VerifyError`; type tests against JDK classes the analysis JDK lacks but the emulator answers for are not gaps |
-| `SimulatedCorpusTest` | 59 | Malware, limit and limitation scenarios (below) |
+| `SimulatedCorpusTest` | 60 | Malware, limit and limitation scenarios (below) |
 | `LoaderTest` | 9 | Second stages are followed from `URLClassLoader` (network and file), `Lookup.defineClass` and `Unsafe.defineClass`; decoy archive entries, missing manifests, bare class files and directories |
 | `BehaviourTest` | 7 | `defineClass` routes, lazy loading through the sample's loader, hooks, file fixtures |
 | `ContractTest` | 19 | Config loading, overrides and every validation error; each command and exit code, `disasm`, `validate` and `schema` included; report fields; that identical runs give identical reports |
-| `StreamingTest` | 7 | The `--events jsonl` stream matches the report; `--progress`; a stop sent on `--control stdin`, and the end of that input, end the run and keep the report; a stop through `RunControl`; unknown stream options are usage errors; the trace survives a killed process |
+| `StreamingTest` | 9 | The `--events jsonl` stream matches the report; `--progress`; a stop sent on `--control stdin`, and the end of that input, end the run and keep the report; a stop through `RunControl`; unknown stream options are usage errors; the trace survives a killed process; a question (`network.remoteJars: ask`) is a `question` record answered with `allow N` or `deny N`, and without a stream it is printed on standard error |
 | `ContractSamplesTest` | 2 | Real tool output is written to `gui/crates/protocol/tests/tool-output/`, where the desktop app's Rust tests read it (see above) |
 | `report/ArtifactsTest` | 9 | Saved artifact paths use `/` on every system and names are made safe on Windows too; saved files count against `limits.maxWrittenBytes`; a crafted native library is described quickly |
 | `FuzzTest` | 5 | About 1,350 mutated inputs by default: corrupted class files, invalid instruction streams, damaged archives, and corrupted class files given to the disassembler. None may end as `internal-error`, throw, or overrun its limits |
 | `ModernJdkTest` | 8 | Java 21 thread builders run their threads on the scheduler; the default socket factory and the trust manager factory reach the simulated network; key derivations, hashes and MACs are recorded with their inputs; a loop of hashes cannot push keys out of the report; `trace.previewLength` |
 | `ServiceLookupTest` | 4 | A `ServiceLoader` lookup finds the providers of every jar on the class path, each from its own service file, the sample's first; `getResources` lists a resource once per place and each URL opens its own place's copy; two jars with one file name and a class-path directory are told apart, and a URL into a jar without the entry finds nothing; an archive that repeats one entry name 200,000 times loads at once |
 | `ResourcePlacesTest` | 4 | The `ResourceShapes` fixture prints what a real JVM prints, with the simulated machine's paths: the connection of a `jar:` URL is a `JarURLConnection` that gives the entry, the manifest and the archive (also after the sample deleted its file); a sample given as a directory has `file:` URLs and a code source ending in a slash; a directory is a resource where the jar has an entry for it or the place is a directory, and not otherwise; a loader the sample made finds by itself only what its own jar holds |
+| `RemoteJarTest` | 5 | `network.remoteJars` with the `RemoteStage` fixture and an archive in the config's web answers: `on` fetches each archive once, answers entries from that archive only (never the sample's own file at the same path), unpacks the same bytes from a mirror once, fails as a JVM does for a 404 and for a body that is no archive, and a class loaded from the archive runs; `ask` asks once for each address and does as answered; with nobody to ask nothing is fetched; a stop ends a wait, and waiting is not counted against the time limit; the option takes only its three values |
 | `EscapeTest` | 1 | About a hundred escape attempts leave no file, process, thread or connection on the real machine |
 | `TypeConfusionTest` | 6 | Generated classes whose calls and field instructions name one class with another object underneath (the Java compiler never writes these), a static JDK method reached through a simulated object, and a stream filter meant to switch the deserialization guard off. Each must leave the real JVM and disk untouched |
 | `HostCallbackTest` | 8 | Runs the `HostCallbacks` fixture against a local listener. It checks URLs in collections, providers and loaders handed to JDK code, reverse lookups and the loader hierarchy for Java 8 and 17 profiles. Its provider-route test scans `java.base` for allow-listed methods returning a `Provider` and fails on any that has no stub |
@@ -150,6 +151,7 @@ wrong.
 | `exit-shutdown-hooks` | `System.exit` runs the shutdown hooks and `deleteOnExit`, `Runtime.halt` runs neither; environment variables are found in any case on Windows |
 | `seeded-key` | A key drawn from a `SHA1PRNG` seeded with a password is the real JVM's key, so a config encrypted on one decrypts |
 | `http-body-after-connect` | A body written after `HttpURLConnection.connect()` is in the request; a connection never asked for its response is reported as never sent |
+| `remote-jar-off` | By default a `jar:http://...!/entry` link fetches nothing: the attempt is recorded once for each archive, the sample gets a refused connection and never its own file at that path |
 | `constructor-entry` | A constructor as the entry point, as for a Forge mod class; the framework object it is passed is a placeholder |
 | `odd-strings` | A decoded string holding half a surrogate pair; the trace and report are still written and keep the value |
 | `socket-rat`, `socket-rat-tls`, `socket-rat-reconnect` | Binary protocol over a socket; TLS; reconnect loop |

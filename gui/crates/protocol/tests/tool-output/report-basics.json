@@ -1,8 +1,8 @@
 {
   "schemaVersion" : 1,
   "tool" : {
-    "name" : "javabyte",
-    "version" : "0.2.0"
+    "version" : "0.2.0",
+    "name" : "javabyte"
   },
   "sample" : {
     "path" : "<work>/basics/basics.jar",
@@ -302,6 +302,7 @@
     },
     "network" : {
       "mode" : "respond",
+      "remoteJars" : "off",
       "http" : [ ],
       "sockets" : [ ],
       "dns" : { },

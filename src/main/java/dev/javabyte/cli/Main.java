@@ -162,8 +162,14 @@ public final class Main {
 
         @Option(names = "--control", paramLabel = "SOURCE",
                 description = "Accept commands while running. SOURCE is 'stdin': the line 'stop', or the end of input, "
-                        + "stops the run and still writes the report.")
+                        + "stops the run and still writes the report. 'allow N' and 'deny N' answer question N, "
+                        + "which the run asks when an option is set to 'ask'.")
         String control;
+
+        @Option(names = "--no-questions",
+                description = "Never ask anything while running: an option set to 'ask' behaves as 'off'. For a run "
+                        + "whose input can carry 'stop' but not an answer.")
+        boolean noQuestions;
 
         @Override
         public Integer call() throws Exception {
@@ -192,7 +198,20 @@ public final class Main {
                 runControl.listen(new ProgressPrinter(System.err));
             }
             if (control != null) {
-                listenForStop(runControl);
+                // Whoever writes commands can answer questions. Without an event stream the
+                // question has to be shown some other way.
+                if (!noQuestions) {
+                    runControl.answerQuestions();
+                    if (stream == null) {
+                        runControl.listen(new QuestionPrinter(System.err));
+                    }
+                }
+                listenForCommands(runControl);
+            } else if (System.console() != null && !noQuestions) {
+                // A person at a terminal: ask there. A run with no terminal and no control
+                // channel has nobody to ask, and "ask" then behaves as "off".
+                runControl.answerQuestions();
+                runControl.listen(new ConsoleAsker(System.console(), runControl));
             }
             // Ctrl+C stops the run like the Stop button: the report is written before the
             // process ends. The hook waits for that, but not for ever.
@@ -242,17 +261,22 @@ public final class Main {
         private final java.util.concurrent.CountDownLatch finishedOutput = new java.util.concurrent.CountDownLatch(1);
 
         /**
-         * Reads commands from standard input on a background thread. The end of input also
-         * stops the run: the program that started this one has gone, and nobody would read the
-         * rest of the stream.
+         * Reads commands from standard input on a background thread: {@code stop}, and {@code
+         * allow N} or {@code deny N} to answer a question. The end of input also stops the
+         * run: the program that started this one has gone, and nobody would read the rest of
+         * the stream. Lines that are none of these are ignored.
          */
-        private static void listenForStop(RunControl runControl) {
+        private static void listenForCommands(RunControl runControl) {
             Thread reader = new Thread(() -> {
                 try (java.io.BufferedReader in = new java.io.BufferedReader(
                         new java.io.InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8))) {
                     for (String line = in.readLine(); line != null; line = in.readLine()) {
-                        if (line.trim().equalsIgnoreCase("stop")) {
+                        String[] words = line.trim().toLowerCase(java.util.Locale.ROOT).split("\\s+");
+                        if (words[0].equals("stop")) {
                             break;
+                        }
+                        if (words.length == 2 && (words[0].equals("allow") || words[0].equals("deny")) && words[1].matches("\\d{1,9}")) {
+                            runControl.answer(Integer.parseInt(words[1]), words[0].equals("allow"));
                         }
                     }
                 } catch (java.io.IOException e) {

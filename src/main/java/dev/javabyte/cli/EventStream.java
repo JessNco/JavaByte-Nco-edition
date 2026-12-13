@@ -17,7 +17,8 @@ import java.util.Map;
  * format the desktop app reads, and it suits scripts and AI agents that want to react before a
  * run ends.
  *
- * <p>Record types: {@code start}, {@code event}, {@code progress}, {@code entry}, {@code finish}.
+ * <p>Record types: {@code start}, {@code event}, {@code progress}, {@code entry}, {@code question},
+ * {@code finish}.
  * {@link #STREAM_VERSION} changes only when a reader could break; new fields may appear at any
  * time and readers should ignore fields they do not know. The format is described in
  * docs/gui/PHASE1-PLAN.md and AGENTS.md.
@@ -73,6 +74,15 @@ final class EventStream implements RunListener {
     public void entryFinished(Report.Run run) {
         write(record("entry", "entry", run.entry(), "outcome", run.outcome(), "detail", run.detail(),
                 "instructions", run.instructions()));
+    }
+
+    /**
+     * The run waits for {@code allow <id>} or {@code deny <id>} on standard input. Written
+     * only with {@code --control stdin}, since without it nobody could answer.
+     */
+    @Override
+    public void question(Question question) {
+        write(record("question", "id", question.id(), "kind", question.kind(), "subject", question.subject()));
     }
 
     /** The last record: the exit code the process is about to return and where the report is. */

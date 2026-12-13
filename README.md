@@ -78,7 +78,7 @@ The design is in [docs/GUI-PLAN.md](docs/GUI-PLAN.md).
 | Command | Purpose |
 | --- | --- |
 | `run [SAMPLE] [-c FILE] [-s KEY=VALUE]... [-o DIR] [--json]` | Emulate and report |
-| `run ... --events jsonl [--progress] [--control stdin]` | Stream the run live as JSON lines; accept `stop` on standard input |
+| `run ... --events jsonl [--progress] [--control stdin]` | Stream the run live as JSON lines; accept `stop`, and answers to the run's questions, on standard input |
 | `inspect SAMPLE [--json]` | Static description: entry points, loaders, natives, resources |
 | `validate [-c FILE] [-s KEY=VALUE]... [--json]` | Check a config and list every problem; exit code 0 or 2 |
 | `schema [--json]` | Every config option with its type, default, allowed values and meaning |

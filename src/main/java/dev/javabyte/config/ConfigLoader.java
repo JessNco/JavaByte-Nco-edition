@@ -70,7 +70,20 @@ public final class ConfigLoader {
         for (String override : overrides) {
             applyOverride((ObjectNode) tree, override);
         }
+        yamlWords(tree);
         return tree;
+    }
+
+    /**
+     * YAML reads a bare {@code off} or {@code on} as false or true. Where an option's values
+     * are those words, the words are what was meant, so they are put back rather than
+     * refusing a config that looks right to the person who wrote it.
+     */
+    private static void yamlWords(JsonNode tree) {
+        JsonNode network = tree.get("network");
+        if (network instanceof ObjectNode section && section.path("remoteJars").isBoolean()) {
+            section.put("remoteJars", section.get("remoteJars").booleanValue() ? "on" : "off");
+        }
     }
 
     /** Builds a validated config from an already parsed tree, such as a section of a larger file. */

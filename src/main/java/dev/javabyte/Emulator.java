@@ -156,7 +156,8 @@ public final class Emulator {
                 // Waits in short steps so that a stop request is acted on even while the sample is
                 // stuck inside a JDK call, where the emulator thread cannot notice it.
                 long deadline = System.nanoTime() + config.limits.timeoutSeconds * 1_000_000_000L;
-                while (emulatorThread.isAlive() && System.nanoTime() < deadline && !control.stopRequested()) {
+                // Time spent waiting for a person to answer a question is not the sample's.
+                while (emulatorThread.isAlive() && System.nanoTime() < deadline + control.waitedNanos() && !control.stopRequested()) {
                     emulatorThread.join(100);
                 }
                 if (emulatorThread.isAlive()) {

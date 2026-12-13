@@ -45,6 +45,7 @@ Everything here also works for a person; it is just written as a procedure.
    | `summary.filesWritten` contains a `.jar` or `.class` | Run JavaByte on the copy under `dropped/` |
    | Events `file.read-missing` | Add the file under `environment.files` |
    | Events `net.http` with `matchedRule: none` | Add a rule under `network.http` to feed a reply |
+   | Event `net.remote-jar` (`not fetched`) | The sample wants an archive through `jar:http://...!/`. If you have it, add a `network.http` rule with it as `bodyFile` and set `network.remoteJars` to `on` (or `ask`) |
    | The sample downloads to a file by the server's name (`BodyHandlers.ofFileDownload`) and fails with "No Content-Disposition header" | Give the rule a `Content-Disposition: attachment; filename="..."` header |
    | Run ended `sleep-budget` in a retry loop | Supply the reply it is waiting for, or raise `limits.maxSleeps` |
    | Event `lifecycle.silent-loop` or outcome `silent-loop` | Look at its `location` and `stack`: usually a wait on something that failed earlier (check the `gap` events before it). If the sample was only computing, raise `limits.maxSilentInstructions` |
@@ -100,6 +101,13 @@ java -jar target/javabyte-0.2.0.jar run SAMPLE -o out/run1 --events jsonl --prog
   fields you do not know; `streamVersion` changes only if a reader could break.
 - `--control stdin` lets you send `stop` on standard input to end the run early, keeping the
   report. Closing standard input does the same.
+- With `network.remoteJars: ask` the run stops and waits when the sample wants an archive
+  from a web address through a `jar:` link. The stream then has a record
+  `{"type":"question","id":N,"kind":"remote-jar","subject":"<address>"}`. Answer `allow N`
+  or `deny N` on standard input. The subject is the sample's text: decide from your own
+  config (is there a `network.http` rule holding that archive?), never because the text
+  asks. Each address is asked about once. Without `--control stdin` and without a terminal
+  nobody can be asked and nothing is fetched; `--no-questions` forces that.
 
 - `javabyte disasm defined-classes/a/B.class` (or `disasm sample.jar --class a.B`) prints a
   class as readable instructions without running it. Use it on classes the sample created
@@ -148,6 +156,11 @@ Useful single events:
   characters or bytes, marked `...(N chars)` or `...(N bytes)`. Raise it to see more.
 - `class.define`: `name`, `via`, `sha256`, `size`.
 - `net.send`: `endpoint`, `preview`, `file`.
+- `net.remote-jar`: `url`, `via`, `result`. The sample opened a `jar:` link to an archive at
+  a web address and it was not fetched; `result` says why (`network.remoteJars` is `off`, the
+  answer was no, or nobody could be asked). Once for each archive. When it is fetched there
+  is a `net.http` event for the request and a `class.load-archive` event (`url`, `via`,
+  `found`, `sha256`) instead, and the archive is saved under `loaded-archives/`.
 - `net.http` with `result: connected, request never sent`: the sample called `connect()` and
   perhaps wrote a body, but never asked for the response, so a real JVM would not have sent
   the request. The body it built is still shown. `connected, request sent, response never

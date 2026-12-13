@@ -217,6 +217,19 @@ public final class EmulatorConfig {
                 + "connections fail as on an unplugged computer.", allowed = {"respond", "offline"})
         public String mode = "respond";
 
+        /**
+         * What happens when the sample opens a {@code jar:} link whose archive is at a web
+         * address, such as {@code jar:http://host/stage.jar!/entry}, including one given to a
+         * {@code URLClassLoader}. The archive would come from the answers under {@link #http},
+         * like every other web request, and be unpacked beside the sample's own classes; it
+         * is off unless asked for because unpacking brings in code the analyst did not choose.
+         */
+        @ConfigDoc(value = "Remote jar links (jar:http://host/file.jar!/entry). off: never fetched; the attempt is "
+                + "recorded and fails. ask: you are asked each time a new archive is wanted. on: fetched without "
+                + "asking. A fetch is answered from the web answers set here, like every other request.",
+                allowed = {"off", "ask", "on"})
+        public String remoteJars = "off";
+
         @ConfigDoc("Answers for web requests. The first rule whose pattern matches the address is used.")
         public List<HttpRule> http = new ArrayList<>();
 

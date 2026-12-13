@@ -414,6 +414,12 @@ fn stop_run(state: tauri::State<'_, AppState>) -> Result<(), String> {
     session(&state).stop()
 }
 
+/// Answers the question the running analysis is waiting on: allow it or not.
+#[tauri::command]
+fn answer_question(id: u32, allow: bool, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    session(&state).answer(id, allow)
+}
+
 /// The report of the last finished or opened run.
 #[tauri::command]
 fn current_report(state: tauri::State<'_, AppState>) -> Result<ReportView, String> {
@@ -560,7 +566,7 @@ fn main() {
     macro_rules! commands {
         ($($extra:path),*) => {
             tauri::generate_handler![engine_status, choose_sample, choose_sample_folder, take_dropped, inspect_sample,
-                command_line, run_question, start_run, start_run_without_sandbox, setup_status, change_preference, choose_java, choose_output_folder, run_status, stop_run, current_report, recent_runs, open_recent, events_page,
+                command_line, run_question, start_run, start_run_without_sandbox, setup_status, change_preference, choose_java, choose_output_folder, run_status, stop_run, answer_question, current_report, recent_runs, open_recent, events_page,
                 settings_text, set_settings_text, config_schema, tool_policy, check_settings, presets, presets_folder, save_preset,
                 load_preset, delete_preset, import_settings, export_settings, choose_host_file,
                 open_report_file, open_report_folder, artifacts, artifact_page, artifact_disasm, save_zip, save_as_is,

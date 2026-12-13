@@ -223,6 +223,14 @@ impl Session {
         }
     }
 
+    /// Answers the question the running analysis is waiting on.
+    pub fn answer(&mut self, id: u32, allow: bool) -> Result<(), String> {
+        match self.active.as_mut() {
+            Some(active) if active.ended.is_none() => active.run.answer(id, allow),
+            _ => Ok(()),
+        }
+    }
+
     /// The running analysis as the Running screen shows it. Called a few times a second.
     pub fn status(&mut self) -> RunStatus {
         let Some(active) = self.active.as_mut() else { return RunStatus::default() };
@@ -271,6 +279,7 @@ impl Session {
             report_ready: self.report.is_some() && active.ended.is_some(),
             starting: (active.ended.is_none() && active.sandboxed && tally.start.is_none()).then(|| t!("running-starting-sandbox")),
             // The add-on's exit code when the isolation itself failed, before the tool began.
+            question: if active.ended.is_none() && active.stop_requested.is_none() { tally.question.clone() } else { None },
             isolation_failed: active.ended.as_ref().filter(|e| e.exit_code == Some(views::SANDBOX_ISOLATION_FAILED) && e.tally.start.is_none()).map(|e| {
                 t!("running-isolation-failed", detail = e.stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim_start_matches("javabyte-sandbox: "))
             }),

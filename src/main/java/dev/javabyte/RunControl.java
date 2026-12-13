@@ -5,7 +5,11 @@ import dev.javabyte.vm.VirtualMachine;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -28,6 +32,13 @@ public final class RunControl {
     private long startedNanos;
     private long lastProgressNanos;
     private String currentEntry = "";
+    private volatile boolean answersQuestions;
+    /** Questions waiting for an answer, by their number. */
+    private final Map<Integer, CompletableFuture<Boolean>> pending = new ConcurrentHashMap<>();
+    private int questions;
+    /** When the question now waiting was asked, or 0; and the time all earlier ones took. */
+    private volatile long waitingSince;
+    private volatile long waitedNanos;
 
     public RunControl listen(RunListener listener) {
         listeners.add(listener);
@@ -50,6 +61,37 @@ public final class RunControl {
         return stopRequested;
     }
 
+    /**
+     * Says that somebody will answer the run's questions with {@link #answer}. Without this
+     * call no question is asked, and an option set to {@code ask} behaves as if it were off:
+     * a run nobody watches must not wait for an answer that cannot come.
+     */
+    public RunControl answerQuestions() {
+        answersQuestions = true;
+        return this;
+    }
+
+    /**
+     * Answers a question sent to {@link RunListener#question}. Safe to call from any thread.
+     * An answer to a question that is not waiting (already answered, or never asked) does
+     * nothing.
+     */
+    public void answer(int id, boolean allow) {
+        CompletableFuture<Boolean> waiting = pending.get(id);
+        if (waiting != null) {
+            waiting.complete(allow);
+        }
+    }
+
+    /**
+     * How long the run has spent waiting for answers so far. The time limit does not count
+     * it: the limit is for the sample, not for the person reading the question.
+     */
+    public long waitedNanos() {
+        long since = waitingSince;
+        return waitedNanos + (since == 0 ? 0 : System.nanoTime() - since);
+    }
+
     /** Waits until the run has finished and its report is complete. */
     public boolean awaitFinished(long timeout, TimeUnit unit) throws InterruptedException {
         return finished.await(timeout, unit);
@@ -69,7 +111,46 @@ public final class RunControl {
             machine.cancel(EmulationAbort.Reason.STOPPED);
         }
         machine.setCheckpointHook(this::checkpoint);
+        machine.setAsker(this::ask);
         machine.events.setListener(event -> listeners.forEach(l -> l.event(event)));
+    }
+
+    /**
+     * Puts a question to the listeners and waits for the answer. Runs on the emulator thread.
+     * The wait ends without an answer when the run is stopped.
+     *
+     * @return the answer, or null if nobody answers questions or the run is ending
+     */
+    private Boolean ask(String kind, String subject) {
+        VirtualMachine machine = vm;
+        if (!answersQuestions || stopRequested || machine == null || machine.cancelled()) {
+            return null;
+        }
+        RunListener.Question question = new RunListener.Question(++questions, kind, subject);
+        CompletableFuture<Boolean> answer = new CompletableFuture<>();
+        pending.put(question.id(), answer);
+        waitingSince = System.nanoTime();
+        try {
+            listeners.forEach(l -> l.question(question));
+            while (true) {
+                try {
+                    return answer.get(100, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException notYet) {
+                    if (stopRequested || machine.cancelled()) {
+                        return null;
+                    }
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException impossible) {
+            return null;
+        } finally {
+            pending.remove(question.id());
+            waitedNanos += System.nanoTime() - waitingSince;
+            waitingSince = 0;
+        }
     }
 
     void entryStarted(String label) {

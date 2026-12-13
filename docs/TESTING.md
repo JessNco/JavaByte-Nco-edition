@@ -154,6 +154,8 @@ wrong.
 | `background` | Timers, scheduled executors, asynchronous futures, shutdown hooks |
 | `service-loader`, `service-loader-none` | `ServiceLoader` as SLF4J 2 uses it: providers from the sample's service file, checked as a real loader checks them (missing, not a subtype, no public constructor, a JDK class skipped) and built in the interpreter; with none, the no-op fallback |
 | `missing-class-expected` | A library that tests for an optional class by catching `NoClassDefFoundError`, as SLF4J 1.7 looks for its binder, gets the error and falls back; code that only catches `Throwable` still gets the placeholder |
+| `missing-game-enum` | A mod that loops over a missing game enum's `values()`, keeps them in a static table and switches on one gets one placeholder constant instead of `null`, and reaches its payload |
+| `missing-class-literal` | A module constructor that uses a missing game class's literal (to key an `EnumMap`, to read its name) gets a placeholder and the mod reaches its payload; code that catches `NoClassDefFoundError` around the literal gets the error |
 | `desktop` | Screen capture, clipboard, dialogs and browser launch are blocked and reported |
 | `serialized-config` | Deserialization of a config; the filter stops a gadget class |
 | `file-operations` | Every common file API against the virtual disk |

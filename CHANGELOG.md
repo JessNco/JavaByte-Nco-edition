@@ -174,6 +174,20 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- The class literal of a missing class (`ldc`, as in `new EnumMap<>(EquipmentSlot.class)`)
+  always threw `NoClassDefFoundError`, unlike every other reference to a missing class, which
+  becomes a placeholder. A mod that named a game class this way in a module's constructor died
+  at start-up, with no `gap.missing-class` to say why. The literal now follows the same rule:
+  the error where the code catches `NoClassDefFoundError` around it (`class.absent`),
+  otherwise `gap.missing-class` and a placeholder whose calls are reported. The error's
+  message now names the class as a JVM does, with slashes. Scenario `missing-class-literal`.
+- A call into a class the analysis does not have now returns an array, never `null`, where it
+  returns one. Such a call is most often a game enum's `values()` (Minecraft's `Direction`, for
+  example), and a mod that looped over the constants, read their length or switched on one
+  died at start-up with a `NullPointerException` that a real game never throws. An array of a
+  type that is itself missing holds one placeholder constant, so a loop runs once and the
+  table javac builds for an enum `switch` stays in bounds; any other array is empty. Calls
+  that policy refuses still return `null`. Scenario `missing-game-enum`.
 - `ServiceLoader` is simulated instead of refused. Refusing it gave the sample `null`, so a
   library that finds its back end this way failed to initialise: SLF4J 1.8 and later went into
   its failed state ("org.slf4j.LoggerFactory in failed state") and took the sample's entry point

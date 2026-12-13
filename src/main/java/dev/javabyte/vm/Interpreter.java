@@ -716,7 +716,7 @@ public final class Interpreter {
             Type element = Type.getType(type).getElementType();
             name = element.getSort() == Type.OBJECT ? element.getInternalName() : null;
         }
-        if (name == null || vm.types.classMirror(Type.getObjectType(name)) != null) {
+        if (name == null || vm.types.classMirror(Type.getObjectType(name)) != null || vm.types.answersFor(name)) {
             method.aux[pc] = CLASS_PRESENT;
             return;
         }

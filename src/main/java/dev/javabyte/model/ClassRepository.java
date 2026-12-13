@@ -226,10 +226,15 @@ public final class ClassRepository {
     /**
      * The places that have a directory at a path, in class-path order; empty if none has.
      *
-     * @param path the directory's path, with or without a closing slash
+     * @param path the directory's path, with or without a closing slash; empty for the root
      */
     public List<Source> directoryPlaces(String path) {
-        return directories.getOrDefault(bare(path), List.of());
+        String bare = bare(path);
+        if (bare.isEmpty()) {
+            // The root: a directory of classes is one itself; an archive has no entry for it.
+            return sources.stream().filter(this::isDirectory).toList();
+        }
+        return directories.getOrDefault(bare, List.of());
     }
 
     /** Says that the sample is a directory of classes, not an archive. */

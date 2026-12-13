@@ -39,6 +39,7 @@ public final class ResourceShapes {
                     + ", is a file: " + ("file".equals(own.getProtocol()) && new File(own.toURI()).isFile()));
         }
 
+        System.out.println("root: " + loader.getResource(""));
         for (String name : new String[] {"assets", "assets/", "assets/readme.txt", "nowhere/"}) {
             URL found = loader.getResource(name);
             System.out.println("resource " + name + ": " + found);

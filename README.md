@@ -267,6 +267,7 @@ The test suite is described in [docs/TESTING.md](docs/TESTING.md). In short:
 | [docs/NATIVE.md](docs/NATIVE.md) | Native libraries and the optional CPU-emulator bridge |
 | [docs/SELFTEST.md](docs/SELFTEST.md) | Results against real malware |
 | [docs/TESTING.md](docs/TESTING.md) | The test suite: what it proves, how to run and extend it |
+| [docs/GAPS.md](docs/GAPS.md) | Known gaps: what the emulator does not yet do as a JVM does, with evidence and a fix for each |
 | [docs/INSTALL.md](docs/INSTALL.md) | Installing the desktop app, and checking a download |
 | [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md) | The desktop app's accessibility: target, status, limits, reporting problems |
 | [gui/README.md](gui/README.md) | The desktop app: building, testing, rules for its code |

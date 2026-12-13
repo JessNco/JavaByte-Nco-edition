@@ -89,6 +89,38 @@ public final class GuestClass {
         return new GuestClass(repository, node, writer.toByteArray(), ABSENT_JDK_CLASS);
     }
 
+    /** The {@link #origin} of a class object made by {@link #missing}. */
+    public static final String MISSING_CLASS = "missing-class";
+
+    /**
+     * A class object for a class that is nowhere: not the sample's, not on the class path, not
+     * the JDK's. It is what the literal {@code Foo.class} of such a class evaluates to where
+     * the code is not prepared for the class being absent. It has the class's name, extends
+     * {@code Object} and has no members, so it can be compared, used as a map key, printed and
+     * asked for its (empty) methods like any class. Like {@link #absentJdkClass} it is never
+     * added to the repository: no lookup by name finds it and nothing is instantiated from it.
+     *
+     * @param name internal name of the missing class
+     */
+    public static GuestClass missing(ClassRepository repository, String name) {
+        ClassNode node = new ClassNode();
+        node.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, name, null, "java/lang/Object", null);
+        int nested = name.lastIndexOf('$');
+        if (nested > name.lastIndexOf('/') + 1 && nested < name.length() - 1) {
+            // A nested class by its name; without this entry getSimpleName would be Outer$Inner.
+            node.visitInnerClass(name, name.substring(0, nested), name.substring(nested + 1), Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC);
+        }
+        node.visitEnd();
+        org.objectweb.asm.ClassWriter writer = new org.objectweb.asm.ClassWriter(0);
+        node.accept(writer);
+        return new GuestClass(repository, node, writer.toByteArray(), MISSING_CLASS);
+    }
+
+    /** True for a class object made by {@link #missing}: it stands for a class that is nowhere. */
+    public boolean isMissing() {
+        return MISSING_CLASS.equals(origin);
+    }
+
     /** True for a class object made by {@link #absentJdkClass}: a JDK class, not the sample's. */
     public boolean isAbsentJdkClass() {
         return ABSENT_JDK_CLASS.equals(origin);

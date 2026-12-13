@@ -204,8 +204,8 @@ final class InertObjectStubs {
         stubs.on("java/net/URI", "toURL", ctx -> inert(vm, handlers, ((URI) ctx.receiver).toURL()));
         // URL.of(URI, URLStreamHandler), from Java 20. The handler can only be null, as above.
         stubs.on("java/net/URL", "of", ctx -> inert(vm, handlers, ((URI) ctx.arg(0)).toURL()));
-        // URLs built by the emulator itself (resource and code-source URLs) still have JDK
-        // handlers, so both sides are rebuilt before comparing.
+        // URLs the emulator hands out itself (resource and code-source URLs) are on inert
+        // handlers of their own, so both sides are rebuilt on one handler before comparing.
         stubs.on("java/net/URL", "sameFile", ctx -> ctx.arg(0) instanceof URL other
                 && inert(vm, handlers, (URL) ctx.receiver).sameFile(inert(vm, handlers, other)) ? 1 : 0);
     }

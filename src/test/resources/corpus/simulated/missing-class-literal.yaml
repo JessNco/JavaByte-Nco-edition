@@ -1,12 +1,20 @@
-description: A mod whose module constructor uses a missing game class's literal (to key an EnumMap, or to read its name) gets a placeholder and reaches its payload. Only code that catches NoClassDefFoundError around the literal gets the error, as for every other reference to a missing class.
+description: A mod whose module constructor uses a missing game class's literal (to key a map, or to read its name) gets a class object that has the name and nothing else, and reaches its payload. Only code that catches NoClassDefFoundError around the literal gets the error, as for every other reference to a missing class.
 techniques: [missing-class, phantom, game-mod, class-literal]
 fixture: dev.javabyte.guest.sim.ModModules
 stages:
   - name: run
     expect:
       outcomes: [completed]
-      stdout: ['^no game: dev/javabyte/guest/sim/AbsentDirection$', '^module built: (true|false)$']
+      stdout:
+        - '^no game: dev/javabyte/guest/sim/AbsentDirection$'
+        - '^module built: true, for AbsentDirection, slots 0$'
+        - '^literal: dev\.javabyte\.guest\.sim\.AbsentDirection same true found direction handler methods 0$'
+      notPrinted: ['javabyte\.model', 'phantom:']
       events:
-        - {category: gap, action: missing-class, where: {class: 'sim/AbsentDirection$'}, because: 'the class is reported as missing, not hidden'}
+        - {category: gap, action: missing-class, where: {class: 'sim/AbsentDirection$'}, max: 1, because: 'the class is reported as missing, once, not hidden'}
+        - {category: gap, action: unsupported, where: {detail: 'EnumMap\.<init>.*not constructible'}, because: 'a JDK collection that needs the real enum cannot be built, and the report says so'}
         - {category: process, action: exec, where: {command: 'payload-after-modules\.exe'}, because: 'the sample gets past its modules to its payload'}
         - {category: class, action: absent, where: {class: 'sim/AbsentDirection$', handledBy: 'ModModules\.gameLoaded'}, max: 1, because: 'only the code that catches the error gets it'}
+      absent:
+        - {category: gap, action: stub-exception, because: 'the class object of a missing class is one the reflection stubs can work with'}
+        - {category: policy, action: blocked, because: 'a missing class is a gap, not a decision of the policy'}

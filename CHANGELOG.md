@@ -179,15 +179,33 @@ Notable changes, newest first. The report's JSON layout has its own version,
   becomes a placeholder. A mod that named a game class this way in a module's constructor died
   at start-up, with no `gap.missing-class` to say why. The literal now follows the same rule:
   the error where the code catches `NoClassDefFoundError` around it (`class.absent`),
-  otherwise `gap.missing-class` and a placeholder whose calls are reported. The error's
-  message now names the class as a JVM does, with slashes. Scenario `missing-class-literal`.
+  otherwise `gap.missing-class` and a class object that has the missing class's name and
+  nothing else: two literals of it are the same object, it works as a map key, prints its
+  name and lists no methods. A JDK collection that needs the real class (`EnumMap`,
+  `EnumSet.noneOf`) cannot be built from it; that is a `gap.unsupported` and the result is a
+  placeholder. `Missing[].class` is `Object[]`'s class object, and now also records
+  `gap.missing-class`. The error's message now names the class as a JVM does, with slashes.
+  Scenario `missing-class-literal`.
+- A read of a static field of a missing class (an enum constant, most often) is a
+  `gap.missing-class` and a placeholder, as a call on the class is. It was reported as
+  `policy.blocked`, so under `policy.onBlocked: throw` or `abort` it threw or ended the run
+  where a call on the same class did not.
+- A JDK method that cannot be called with what the sample gave it (a stand-in where the JDK
+  needs the real thing; `gap.unsupported ... not callable`) returns a placeholder of its
+  declared type, as a constructor in that position already did, instead of `null`. Plain
+  values (strings, numbers, classes) and arrays are as before.
+- A cast that fails inside a stub on one of the emulator's own objects no longer shows the
+  sample a message naming the emulator's classes; the `gap.stub-exception` event keeps it.
 - A call into a class the analysis does not have now returns an array, never `null`, where it
   returns one. Such a call is most often a game enum's `values()` (Minecraft's `Direction`, for
   example), and a mod that looped over the constants, read their length or switched on one
   died at start-up with a `NullPointerException` that a real game never throws. An array of a
   type that is itself missing holds one placeholder constant, so a loop runs once and the
-  table javac builds for an enum `switch` stays in bounds; any other array is empty. Calls
-  that policy refuses still return `null`. Scenario `missing-game-enum`.
+  table javac builds for an enum `switch` stays in bounds; any other array is empty. That
+  constant answers its own array-returning calls with an empty array, so a walk over a tree of
+  them ends after one step. Every constant of a missing enum has ordinal 0, so which branch
+  of a `switch` runs is the emulator's choice. Calls that policy refuses still return `null`.
+  Scenario `missing-game-enum`.
 - `ServiceLoader` is simulated instead of refused. Refusing it gave the sample `null`, so a
   library that finds its back end this way failed to initialise: SLF4J 1.8 and later went into
   its failed state ("org.slf4j.LoggerFactory in failed state") and took the sample's entry point
@@ -203,11 +221,18 @@ Notable changes, newest first. The report's JSON layout has its own version,
   of the sample and of every class-path jar are read, the sample's first, so a back end that
   ships in its own jar is found.
 - `ClassLoader.getResources` (and `getSystemResources`, `findResources`) lists a resource once
-  for each archive that has it, the sample's first, then the class path's in order, and each
-  URL opens its own archive's copy. Only the first was listed, so a library that enumerates a
-  file every jar brings (a plug-in list, a manifest, a service file it parses itself) saw one
-  jar. A class-path archive appears to the sample as a file beside it, by file name; its path
-  on the analysis machine is not shown.
+  for each place that has it, the sample's first, then the class path's in order, then
+  archives a loader fetched, and each URL opens its own place's copy. Only the first was
+  listed, so a library that enumerates a file every jar brings (a plug-in list, a manifest, a
+  service file it parses itself) saw one jar. A class-path archive appears to the sample as a
+  file beside it, by file name, and a class-path directory as a directory beside it (`file:`
+  URLs); the path on the analysis machine is not shown. Two entries with one file name are
+  told apart (`lib2/name`). A `jar:` URL into a known archive that has no such entry finds
+  nothing, where it was answered from another archive. An archive that repeats an entry name
+  counts once, however often: one made of a few hundred thousand repeats would otherwise have
+  kept the tool busy for minutes before the run's limits applied. Every resource URL the
+  emulator hands out is on a handler that JDK code cannot open or resolve.
+- A root directory as a `classpath` entry is a configuration error (exit 2).
 - A library that tests for an optional class by catching `NoClassDefFoundError` gets that
   error, as on a real JVM, instead of a placeholder. SLF4J 1.7 looks for its binder
   (`org.slf4j.impl.StaticLoggerBinder`) this way: with the placeholder it failed to

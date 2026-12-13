@@ -508,6 +508,10 @@ public final class IndyLinker {
                 return methodType(type.getDescriptor());
             }
             Object mirror = vm.types.classMirror(type);
+            if (type.getSort() == Type.ARRAY && type.getElementType().getSort() == Type.OBJECT
+                    && vm.types.classMirror(type.getElementType()) == null) {
+                vm.router.missingArrayElement(type.getElementType().getInternalName());
+            }
             return mirror != null ? mirror : vm.router.missingClassLiteral(type.getInternalName());
         }
         if (constant instanceof Handle handle) {

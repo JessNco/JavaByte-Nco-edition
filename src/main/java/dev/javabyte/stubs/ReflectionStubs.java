@@ -1,6 +1,7 @@
 package dev.javabyte.stubs;
 
 import dev.javabyte.env.SimFile;
+import dev.javabyte.env.SimLoaderSupport;
 import dev.javabyte.env.SimPackage;
 import dev.javabyte.host.CallContext;
 import dev.javabyte.host.StubRegistry;
@@ -514,26 +515,24 @@ final class ReflectionStubs {
      * The {@code jar:} URL of a resource in the sample, or null if it has none; nothing can be
      * fetched through it except by the stubs.
      */
-    static Object resourceUrl(VirtualMachine vm, String path) throws java.net.MalformedURLException {
+    static Object resourceUrl(VirtualMachine vm, String path) {
         List<URL> all = resourceUrls(vm, path);
         return all.isEmpty() ? null : all.get(0);
     }
 
     /**
-     * The {@code jar:} URLs of a resource, one per archive that has it: the sample's first,
-     * then each class-path archive's, as {@code getResources} lists them on a real JVM.
+     * The URLs of a resource, one for each place that has it, as {@code getResources} lists
+     * them on a real JVM ({@link SimLoaderSupport#resourceUrls}); the lookup is recorded.
      */
-    static List<URL> resourceUrls(VirtualMachine vm, String path) throws java.net.MalformedURLException {
-        List<URL> urls = new ArrayList<>();
-        for (dev.javabyte.model.ClassRepository.ResourceCopy copy : vm.classes.resourceCopies(path)) {
-            urls.add(new URL("jar:" + dev.javabyte.env.SimLoaderSupport.archiveUrl(vm, copy.source()) + "!/" + path));
-        }
+    static List<URL> resourceUrls(VirtualMachine vm, String path) {
+        List<URL> urls = SimLoaderSupport.resourceUrls(vm, path);
         vm.events.addOnce("resource-url:" + path, "resource", "locate", "name", path, "found", !urls.isEmpty());
         return urls;
     }
 
+    /** Where the sample is, as a URL that JDK code cannot open. */
     private static URL sampleUrl(VirtualMachine vm) throws java.net.MalformedURLException {
-        return new SimFile(vm.env.files, vm.env.samplePath()).toURI().toURL();
+        return SimLoaderSupport.fileUrl(vm, vm.env.samplePath());
     }
 
     /** The protection domain samples use to find the path of their own jar. */

@@ -1,12 +1,21 @@
-description: A mod that loops over a missing game enum's values(), keeps them in a static table and switches on one gets an array with one placeholder constant, not null, and reaches its payload. A real game has the constants; null made the sample stop at start-up where it never stops.
+description: A mod that loops over a missing game enum's values(), keeps them in a static table and switches on one gets an array with one placeholder constant, not null, and reaches its payload. A real game has the constants; null made the sample stop at start-up where it never stops. A walk from that constant to its neighbours ends, and other arrays are empty.
 techniques: [missing-class, phantom, game-mod, enum-switch]
 fixture: dev.javabyte.guest.sim.ModStartup
 stages:
   - name: run
     expect:
       outcomes: [completed]
-      stdout: ['^directions looped: 1$', '^table size: 1$', '^offset: -?[01]$']
+      stdout:
+        - '^directions looped: 1$'
+        - '^table size: 1$'
+        - '^offset: 1$'   # every constant of the missing enum is ordinal 0, so the last case written wins; which branch runs is the emulator's choice, not the game's
+        - '^reachable: 1$'
+        - '^labels: 0$'
       events:
-        - {category: gap, action: missing-class, where: {class: 'sim/AbsentDirection$'}, because: 'the enum is still reported as missing'}
+        - {category: gap, action: missing-class, where: {class: 'sim/AbsentDirection$'}, max: 1, because: 'the enum is still reported as missing'}
         - {category: policy, action: phantom-call, where: {method: 'AbsentDirection\.values\(\)'}, because: 'values() is answered by a placeholder, and says so'}
+        - {category: policy, action: phantom-call, where: {method: 'AbsentDirection\.neighbours\(\)'}, max: 1, because: 'the placeholder constant has no neighbours, so the walk is one step'}
         - {category: process, action: exec, where: {command: 'payload-after-start-up\.exe'}, because: 'the sample gets past start-up to its payload'}
+      absent:
+        - {category: policy, action: blocked, because: 'reading a constant of the missing enum (the switch table does) is a gap, not a decision of the policy'}
+      forbidOutcomes: [silent-loop, uncaught-exception]

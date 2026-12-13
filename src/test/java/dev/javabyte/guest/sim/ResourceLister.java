@@ -15,9 +15,11 @@ public final class ResourceLister {
     public static void main(String[] args) throws Exception {
         String path = args.length > 0 ? args[0] : "META-INF/plugins.list";
         int found = 0;
+        URL last = null;
         Enumeration<URL> copies = ResourceLister.class.getClassLoader().getResources(path);
         while (copies.hasMoreElements()) {
             URL copy = copies.nextElement();
+            last = copy;
             try (InputStream in = copy.openStream()) {
                 String archive = copy.toString().replaceAll("^.*/([^/!]+)!/.*$", "$1");
                 System.out.println("copy " + (++found) + " in " + archive + ": " + new String(in.readAllBytes(), StandardCharsets.US_ASCII).trim());
@@ -29,6 +31,15 @@ public final class ResourceLister {
         System.out.println("first is the sample's: " + (first != null && first.toString().contains("resourcelister.jar")));
         System.out.println("thread loader " + count(Thread.currentThread().getContextClassLoader().getResources(path))
                 + " system " + count(ClassLoader.getSystemResources(path)));
+        if (last != null && found > 1) {
+            // The last place has this file but not the fixture's class: its URL must not be
+            // answered from some other place that does.
+            try (InputStream in = new URL(last, "/dev/javabyte/guest/sim/ResourceLister.class").openStream()) {
+                System.out.println("missing from that jar: read " + in.readAllBytes().length + " bytes");
+            } catch (java.io.IOException none) {
+                System.out.println("missing from that jar: " + none.getClass().getSimpleName());
+            }
+        }
     }
 
     private static int count(Enumeration<URL> urls) {

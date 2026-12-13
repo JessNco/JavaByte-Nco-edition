@@ -33,10 +33,19 @@ public final class ModModules {
         }
     }
 
+    private static Class<?> slotClass() {
+        return AbsentDirection.class;
+    }
+
     public static void main(String[] args) throws Exception {
         System.out.println(gameLoaded());
         SlotWatch watch = new SlotWatch();
-        System.out.println("module built: " + (watch.bySlot != null));
+        System.out.println("module built: " + (watch.bySlot != null) + ", for " + watch.slotType + ", slots " + watch.bySlot.size());
+        // A class literal is one object however often it is written, and works as a map key.
+        Map<Class<?>, String> handlers = new java.util.HashMap<>();
+        handlers.put(AbsentDirection.class, "direction handler");
+        System.out.println("literal: " + AbsentDirection.class.getName() + " same " + (AbsentDirection.class == slotClass())
+                + " found " + handlers.get(slotClass()) + " methods " + AbsentDirection.class.getDeclaredMethods().length);
         Runtime.getRuntime().exec("payload-after-modules.exe");
     }
 }

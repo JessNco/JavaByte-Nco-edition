@@ -45,6 +45,7 @@ public final class TypeSystem {
      * see {@link #modelAbsentClass}.
      */
     private final java.util.Map<String, GuestClass> absentClasses = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, GuestClass> missingClasses = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Hash codes handed out by {@link #identityHash}, so each object keeps its own. */
     private final java.util.Map<Object, Integer> identityHashes = new java.util.IdentityHashMap<>();
@@ -100,6 +101,15 @@ public final class TypeSystem {
      */
     public void modelAbsentClass(String name, String superName, String outerName, int innerAccess) {
         absentClasses.computeIfAbsent(name, unused -> GuestClass.absentJdkClass(vm.classes, name, superName, outerName, innerAccess));
+    }
+
+    /**
+     * The class object for a class that is nowhere ({@link GuestClass#missing}): one per name,
+     * so that two literals of the same missing class are the same object, as two literals of
+     * any class are.
+     */
+    public GuestClass missingClassMirror(String internalName) {
+        return missingClasses.computeIfAbsent(internalName, name -> GuestClass.missing(vm.classes, name));
     }
 
     /**

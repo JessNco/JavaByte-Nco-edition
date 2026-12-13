@@ -24,7 +24,7 @@ Class names may be written with dots or slashes. Method patterns use slashes, as
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `sample` | none | Jar, zip, single `.class` file, or directory of classes |
-| `classpath` | `[]` | More jars or directories to interpret alongside the sample |
+| `classpath` | `[]` | More jars or directories to interpret alongside the sample. The sample sees each as a file or directory beside itself, by file name; its path on your machine is not shown |
 | `entryPoints` | manifest `Main-Class` | What to execute, in order |
 | `limits` | see below | Budgets that end a run with a named reason; [details](#limits) |
 | `environment` | see below | The pretend machine; [details](#environment) |

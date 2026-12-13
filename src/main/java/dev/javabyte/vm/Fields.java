@@ -42,9 +42,10 @@ public final class Fields {
             return stubbed.get();
         }
         if (vm.host.findClass(hostOwner) == null) {
-            // A class that is nowhere: the error, where the code is prepared for it.
-            vm.router.absentIfPreparedFor(hostOwner);
-        } else if (vm.policy.allows(hostOwner, name, null)) {
+            // A class that is nowhere, as for a call on it: not a decision of the policy.
+            return vm.router.missingStatic(hostOwner, desc);
+        }
+        if (vm.policy.allows(hostOwner, name, null)) {
             return vm.host.getStatic(hostOwner, name);
         }
         return vm.router.blocked(hostOwner, name, "()" + desc, "field");

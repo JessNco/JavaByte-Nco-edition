@@ -19,7 +19,18 @@ public final class ModStartup {
         System.out.println("directions looped: " + looped);
         System.out.println("table size: " + DIRECTIONS.length);
         System.out.println("offset: " + offset(DIRECTIONS[0]));
+        System.out.println("reachable: " + reachable(DIRECTIONS[0]));
+        System.out.println("labels: " + DIRECTIONS[0].labels().length);
         Runtime.getRuntime().exec("payload-after-start-up.exe");
+    }
+
+    /** Walks the directions next to one, and those next to them: on a placeholder this must end. */
+    private static int reachable(AbsentDirection from) {
+        int count = 1;
+        for (AbsentDirection next : from.neighbours()) {
+            count += reachable(next);
+        }
+        return count;
     }
 
     private static int offset(AbsentDirection direction) {

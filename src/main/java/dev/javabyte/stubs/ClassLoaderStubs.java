@@ -7,6 +7,7 @@ import dev.javabyte.env.SimServiceLoader;
 import dev.javabyte.env.SimURLClassLoader;
 import dev.javabyte.env.SimulatedLoader;
 import dev.javabyte.host.CallContext;
+import dev.javabyte.model.ClassRepository;
 import dev.javabyte.model.GuestClass;
 import dev.javabyte.model.GuestMethod;
 import dev.javabyte.model.InstanceState;
@@ -437,9 +438,8 @@ final class ClassLoaderStubs {
                     archive = vm.env.network.http("GET", url.toExternalForm(), Map.of(), new byte[0]).body();
                 }
                 if (archive != null && archive.length > 0) {
-                    vm.classes.addingFrom(url.toExternalForm());
-                    vm.classes.addArchive(archive, "URLClassLoader:" + url);
-                    vm.classes.addingFrom(null);
+                    vm.classes.addArchive(archive, "URLClassLoader:" + url,
+                            new ClassRepository.Source(ClassRepository.SourceKind.URL, url.toExternalForm()));
                     vm.artifacts.save("loaded-archives", VirtualMachine.sha256(archive).substring(0, 16) + ".jar", archive);
                 }
             } catch (IOException e) {

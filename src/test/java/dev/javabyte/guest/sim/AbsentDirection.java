@@ -5,5 +5,15 @@ package dev.javabyte.guest.sim;
  * does not have. Never packaged with {@link ModStartup}, so every use of it is a missing class.
  */
 public enum AbsentDirection {
-    NORTH, SOUTH, EAST, WEST
+    NORTH, SOUTH, EAST, WEST;
+
+    /** The directions next to this one, as a game enum offers them. */
+    public AbsentDirection[] neighbours() {
+        return values();
+    }
+
+    /** Names for this direction in several languages. */
+    public String[] labels() {
+        return new String[] {name()};
+    }
 }

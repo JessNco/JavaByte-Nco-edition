@@ -105,14 +105,15 @@ public final class Emulator {
 
             byte[] sampleBytes = Files.isDirectory(samplePath) ? new byte[0] : Files.readAllBytes(samplePath);
             Manifest manifest = loadSample(vm.classes, samplePath, sampleBytes, "sample");
+            java.util.Set<String> taken = new java.util.HashSet<>();
+            taken.add(samplePath.getFileName().toString().toLowerCase(java.util.Locale.ROOT));
             for (String extra : config.classpath) {
                 Path extraPath = Path.of(extra);
-                // Known to the sample by its file name only, never by its path on this machine.
-                vm.classes.addingFrom(extraPath.getFileName().toString());
-                loadSample(vm.classes, extraPath, Files.isDirectory(extraPath) ? new byte[0] : Files.readAllBytes(extraPath),
-                        "classpath");
+                boolean directory = Files.isDirectory(extraPath);
+                loadSample(vm.classes, extraPath, directory ? new byte[0] : Files.readAllBytes(extraPath), "classpath",
+                        new ClassRepository.Source(directory ? ClassRepository.SourceKind.DIRECTORY : ClassRepository.SourceKind.ARCHIVE,
+                                nameBesideSample(extraPath, taken)));
             }
-            vm.classes.addingFrom(null);
             vm.env.initialise(samplePath.getFileName().toString(), sampleBytes);
 
             String mainClass = manifest == null ? null : manifest.getMainAttributes().getValue("Main-Class");
@@ -244,6 +245,38 @@ public final class Emulator {
      * @throws ConfigException if the path is neither an archive, a class file nor a directory
      */
     public static Manifest loadSample(ClassRepository repository, Path path, byte[] bytes, String origin) throws IOException {
+        return loadSample(repository, path, bytes, origin, ClassRepository.Source.SAMPLE);
+    }
+
+    /**
+     * The name a class-path entry has for the sample: its file name, as a file or directory
+     * beside the sample. Where it is on this machine is never shown. Two entries with one file
+     * name (or one named like the sample) would otherwise be one place to the sample, so the
+     * later one goes into a directory of its own, {@code lib2/name}, {@code lib3/name}.
+     *
+     * @param taken names given out so far, in lower case; this one is added
+     */
+    private static String nameBesideSample(Path entry, java.util.Set<String> taken) {
+        Path file = entry.toAbsolutePath().normalize().getFileName();
+        if (file == null) {
+            // A root directory: it has no name, and reading all of it is never what was meant.
+            throw new ConfigException("classpath: " + entry + " is a root directory, not a library");
+        }
+        String base = file.toString();
+        String name = base;
+        for (int n = 2; !taken.add(name.toLowerCase(java.util.Locale.ROOT)); n++) {
+            name = "lib" + n + '/' + base;
+        }
+        return name;
+    }
+
+    /**
+     * Loads a sample or class-path entry, as {@link #loadSample(ClassRepository, Path, byte[], String)}.
+     *
+     * @param source the place its resources are at, as the sample is to see it
+     */
+    static Manifest loadSample(ClassRepository repository, Path path, byte[] bytes, String origin,
+            ClassRepository.Source source) throws IOException {
         if (Files.isDirectory(path)) {
             Manifest manifest = null;
             try (Stream<Path> files = Files.walk(path)) {
@@ -253,7 +286,7 @@ public final class Emulator {
                     if (relative.endsWith(".class")) {
                         repository.addClassBytes(relative.substring(0, relative.length() - ".class".length()), data, origin);
                     }
-                    repository.addResource(relative, data);
+                    repository.addResource(relative, data, source);
                     if (relative.equalsIgnoreCase("META-INF/MANIFEST.MF")) {
                         manifest = new Manifest(new ByteArrayInputStream(data));
                     }
@@ -262,7 +295,7 @@ public final class Emulator {
             return manifest;
         }
         if (isArchive(bytes)) {
-            return repository.addArchive(bytes, origin);
+            return repository.addArchive(bytes, origin, source);
         }
         if (!isClassFile(bytes)) {
             throw new ConfigException(path + " is neither a jar/zip archive nor a class file");

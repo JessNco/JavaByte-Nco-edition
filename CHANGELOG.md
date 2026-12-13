@@ -174,6 +174,26 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- Four gaps from `docs/GAPS.md`, each with a fixture and a scenario that failed before:
+  - `System.getenv(name)` ignores case on the Windows profile, as Windows does, so
+    `getenv("AppData")` and `getenv("temp")` answer. The map from `System.getenv()` keeps its
+    exact keys, which is also what Windows does.
+  - `System.exit` runs the registered shutdown hooks, as the `(shutdown hooks)` run, and then
+    removes files marked with `File.deleteOnExit` (`file.delete` with `via: deleteOnExit`).
+    Self-deletion and relaunch code is often put there and was not seen. Threads still waiting
+    when exit is called do not run on. `Runtime.halt` skips both, and its `system.exit` event
+    says `via: Runtime.halt`. An exit called inside a hook ends that hook only.
+    `Runtime.removeShutdownHook` removes the hook and answers whether it was registered.
+  - A `SHA1PRNG` seeded before anything is drawn from it gives the bytes a real JVM gives, so a
+    key made with `KeyGenerator.init(128, seededRandom)` from a password is the real key and
+    what was encrypted with it decrypts. The new `crypto.random-seed` event shows the seed.
+    This holds for `SecureRandom.getInstance("SHA1PRNG")` on every profile and for
+    `new SecureRandom()` and `new SecureRandom(seed)` on the Windows Java 8 profile, the cases
+    in which a real JVM's output follows from the seed alone.
+  - `HttpURLConnection.connect()` no longer sends the request. A body written after it is part
+    of the `net.http` event and is saved under `network/`. A connection that is opened and
+    never asked for its response is reported at the end of the run with
+    `result: connected, request never sent`.
 - An exception's causes and suppressed exceptions get a trace the sample may read, as its top
   already did. They kept the analysis JVM's own: the emulator's frames, the reflection
   machinery, and the module version of the real JDK (`21.0.x` beside an advertised `1.8.0`).

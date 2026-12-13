@@ -1,0 +1,48 @@
+description: System.exit still runs the shutdown hooks and deleteOnExit, where samples put self-deletion and relaunch code; environment variables are found in any case on Windows.
+techniques: [shutdown-hook, self-deletion, delete-on-exit, environment-variables]
+fixture: dev.javabyte.guest.sim.ExitCleanup
+stages:
+  - name: exit
+    expect:
+      outcomes: [exit, completed]
+      stdout:
+        - '^folders C:\\Users\\\w+\\AppData\\Roaming C:\\.*Temp null$'
+        - '^exact keys only in the map false true$'
+        - '^withdrawn true false$'
+        - '^melt hook ran, lock still there: true$'
+        - '^exiting hook ran$'
+      notPrinted: ['^unreachable', '^withdrawn hook ran', 'failed']
+      events:
+        - {category: system, action: getenv, where: {name: '^AppData$', value: 'Roaming$'}, because: the event keeps the name as the sample wrote it}
+        - {category: process, action: exec, where: {command: 'del self\.jar'}, min: 1, max: 1, because: 'a hook registered before System.exit runs, as on a real JVM'}
+        - {category: file, action: delete, where: {path: 'install\.lock$', via: deleteOnExit, existed: 'true'}, min: 1, max: 1}
+        - {category: thread, action: stopped, where: {reason: 'System\.exit\(9\) in a shutdown hook'}, because: an exit inside a hook ends only that hook}
+      absent:
+        - {category: process, action: exec, where: {command: after-exit}, because: 'threads still waiting when System.exit is called do not run on'}
+      maxGaps: 0
+  - name: exit from another thread
+    config:
+      entryPoints: [{type: main, args: [thread]}]
+    expect:
+      outcomes: [exit, completed]
+      stdout: ['^melt hook ran, lock still there: true$']
+      notPrinted: ['^unreachable']
+      events:
+        - {category: system, action: exit, where: {status: '^5$'}}
+        - {category: process, action: exec, where: {command: 'del self\.jar'}, min: 1, max: 1}
+        - {category: file, action: delete, where: {path: 'install\.lock$', via: deleteOnExit}, min: 1, max: 1}
+      absent:
+        - {category: process, action: exec, where: {command: after-exit}}
+      maxGaps: 0
+  - name: halt
+    config:
+      entryPoints: [{type: main, args: [halt]}]
+    expect:
+      outcomes: [exit]
+      notPrinted: ['hook ran', '^unreachable']
+      events:
+        - {category: system, action: exit, where: {status: '^4$', via: Runtime\.halt}}
+      absent:
+        - {category: process, action: exec, because: Runtime.halt skips the shutdown hooks}
+        - {category: file, action: delete, because: Runtime.halt skips deleteOnExit}
+      maxGaps: 0

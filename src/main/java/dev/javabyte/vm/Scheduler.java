@@ -99,6 +99,9 @@ public final class Scheduler {
     private int fruitlessPolls;
     /** An abort or defect raised on a carrier that must end the whole run; rethrown on main. */
     private Throwable pendingFatal;
+    /** Set by {@code System.exit}, cleared by {@code Runtime.halt}: whether a stopped run still owes its shutdown hooks. */
+    public boolean exitRequested;
+    private boolean inShutdown;
     private boolean shuttingDown;
 
     Scheduler(VirtualMachine vm) {
@@ -248,6 +251,20 @@ public final class Scheduler {
 
     public void addShutdownHook(String label, Object key, Runnable body) {
         shutdownHooks.add(new Carrier(label, key, body));
+    }
+
+    /**
+     * Takes a registered shutdown hook back, as {@code Runtime.removeShutdownHook} does.
+     *
+     * @return true if the thread object was a registered hook
+     */
+    public boolean removeShutdownHook(Object key) {
+        return shutdownHooks.removeIf(hook -> hook.key == key);
+    }
+
+    /** True while the shutdown hooks are running. */
+    public boolean inShutdown() {
+        return inShutdown;
     }
 
     /**
@@ -638,8 +655,18 @@ public final class Scheduler {
         rethrowPendingFatal();
     }
 
-    /** Runs registered shutdown hooks, once, at the end of the run. */
+    /**
+     * Runs registered shutdown hooks, once, at the end of the run.
+     *
+     * <p>After {@code System.exit} the threads that were still waiting for a turn are left
+     * where they are: a real JVM ends when its hooks have finished, whatever its other threads
+     * were doing, so letting them run on would report behaviour that never happens.
+     */
     public void runShutdownHooks() {
+        inShutdown = true;
+        if (exitRequested) {
+            runnable.clear();
+        }
         while (!shutdownHooks.isEmpty()) {
             Carrier hook = shutdownHooks.poll();
             all.add(hook);

@@ -5,9 +5,11 @@ import dev.javabyte.host.StubRegistry;
 import dev.javabyte.vm.VirtualMachine;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.HexFormat;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.BiConsumer;
 
 /**
  * Makes the sample's random numbers repeatable.
@@ -20,7 +22,8 @@ import java.util.concurrent.ThreadLocalRandom;
  *
  * <p>A generator the sample seeds itself, {@code new Random(42)}, is left alone: it is already
  * repeatable and its exact stream may matter to the sample (seeded string decryption is
- * common).
+ * common). The same holds for a {@code SHA1PRNG} the sample seeds before drawing from it,
+ * the "key from a password" idiom: it gives the bytes a real JVM gives.
  *
  * <p>Not covered: randomness the JDK draws internally, such as a {@code KeyGenerator} or a
  * cipher choosing its own IV without being given a random source.
@@ -45,9 +48,28 @@ final class RandomStubs {
         stubs.on("java/util/Random", "<init>", "()V", ctx -> new Random(master.nextLong()));
 
         String secure = "java/security/SecureRandom";
-        stubs.on(secure, "<init>", ctx -> new SimSecureRandom(master.nextLong()));
-        stubs.on(secure, "getInstance", ctx -> new SimSecureRandom(master.nextLong()));
-        stubs.on(secure, "getInstanceStrong", ctx -> new SimSecureRandom(master.nextLong()));
+        // What the sample seeds a generator with is often a password it derives a key from.
+        BiConsumer<byte[], Boolean> onSeed = (bytes, fixesStream) -> {
+            int max = vm.config.trace.previewLength;
+            vm.events.addOnce("seed:" + fixesStream + VirtualMachine.sha256(bytes), "crypto", "random-seed", "algorithm", "SHA1PRNG",
+                    "size", bytes.length,
+                    "seed", HexFormat.of().formatHex(bytes, 0, Math.min(bytes.length, max))
+                            + (bytes.length > max ? "...(" + bytes.length + " bytes)" : ""),
+                    "outputFollowsFromSeed", fixesStream);
+        };
+        // Without an algorithm name a real JVM gives a SHA1PRNG only on Windows with Java 8;
+        // elsewhere the default generator mixes a seed into the system's entropy.
+        boolean defaultIsSha1 = vm.env.windows && vm.env.properties.getProperty("java.specification.version", "1.8").startsWith("1.");
+        stubs.on(secure, "<init>", ctx -> {
+            SimSecureRandom random = new SimSecureRandom(master.nextLong(), defaultIsSha1, onSeed);
+            if (ctx.argCount() == 1 && ctx.arg(0) instanceof byte[] given) {
+                random.setSeed(given);
+            }
+            return random;
+        });
+        stubs.on(secure, "getInstance", ctx -> new SimSecureRandom(master.nextLong(),
+                ctx.arg(0) instanceof String algorithm && algorithm.equalsIgnoreCase("SHA1PRNG"), onSeed));
+        stubs.on(secure, "getInstanceStrong", ctx -> new SimSecureRandom(master.nextLong(), false, onSeed));
         stubs.on(secure, "getSeed", ctx -> {
             byte[] bytes = new byte[ctx.intArg(0)];
             master.nextBytes(bytes);

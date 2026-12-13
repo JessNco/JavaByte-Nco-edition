@@ -86,7 +86,7 @@ public final class SimFile extends File {
 
     @Override public boolean createNewFile() { return fs.createFile(path); }
     @Override public boolean delete() { return fs.delete(path); }
-    @Override public void deleteOnExit() { /* nothing persists past the run anyway */ }
+    @Override public void deleteOnExit() { fs.deleteOnExit(path); }
     @Override public boolean mkdir() { return fs.isDirectory(fs.parent(fs.absolute(path))) && fs.mkdirs(path); }
     @Override public boolean mkdirs() { return fs.mkdirs(path); }
     @Override public boolean renameTo(File dest) { return fs.rename(path, dest.getPath()); }

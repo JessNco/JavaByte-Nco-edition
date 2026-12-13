@@ -35,6 +35,10 @@ public final class NetworkSimulator {
     private final EventLog events;
     private final Artifacts artifacts;
     private final java.util.List<SimSocket> openSockets = new java.util.ArrayList<>();
+    /** A sample can open connections in a loop; past this many the rest are not reported at the end. */
+    private static final int MAX_UNFINISHED = 1_000;
+    /** End-of-run reports for HTTP connections that were opened and never used. */
+    private final java.util.List<Runnable> unfinished = new java.util.ArrayList<>();
     private int payloadCounter;
 
     /** An IPv4 address in dotted-quad form: four decimal parts, each 0 to 255, no leading signs. */
@@ -199,6 +203,40 @@ public final class NetworkSimulator {
         return new HttpResponse(status, headers, responseBody);
     }
 
+    /**
+     * {@code HttpURLConnection.connect()} on its own: nothing is sent yet, so nothing is
+     * recorded unless the connection fails, which it does here exactly where {@link #http} would.
+     */
+    public void httpConnect(String method, String url) throws IOException {
+        if (offline()) {
+            events.add("net", "http", "method", method, "url", url, "result", "connection refused (offline)");
+            throw new ConnectException("Connection refused: connect");
+        }
+    }
+
+    /**
+     * Records a request the guest connected for and built but never asked the response of.
+     * Without a streaming mode a real JVM holds the body back until then, so it never left.
+     *
+     * @param streaming true if the guest set a fixed-length or chunked streaming mode, in which
+     *                  the body goes out as it is written
+     */
+    public void httpUnfinished(String method, String url, Map<String, ?> requestHeaders, byte[] body, boolean streaming) {
+        events.add("net", "http", "method", method, "url", url,
+                "requestHeaders", requestHeaders.isEmpty() ? null : requestHeaders.toString(),
+                "requestBodySize", body.length == 0 ? null : body.length,
+                "requestBodyPreview", body.length == 0 ? null : Values.preview(body, 200),
+                "requestBodyFile", body.length == 0 ? null : artifacts.save("network", "http-request-" + payloadCounter++ + ".bin", body),
+                "result", streaming ? "connected, request sent, response never read" : "connected, request never sent");
+    }
+
+    /** Registers work for the end of the run, for {@link #reportOpenSockets}. */
+    void atEnd(Runnable report) {
+        if (unfinished.size() < MAX_UNFINISHED) {
+            unfinished.add(report);
+        }
+    }
+
     /** Called when the guest opens a raw socket; returns the bytes it will be able to read. */
     public byte[] connect(String host, int port) throws IOException {
         String endpoint = host + ':' + port;
@@ -226,6 +264,8 @@ public final class NetworkSimulator {
     /** Reports data written to sockets the guest never closed. Called at the end of the run. */
     public void reportOpenSockets() {
         openSockets.forEach(SimSocket::report);
+        unfinished.forEach(Runnable::run);
+        unfinished.clear();
     }
 
     /** Records what the guest sent over a socket. */

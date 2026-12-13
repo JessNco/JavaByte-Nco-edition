@@ -43,6 +43,10 @@ public final class VirtualFileSystem {
     private final EventLog events;
     private final long maxWrittenBytes;
     private final Map<String, Node> nodes = new LinkedHashMap<>();
+    /** A sample can register paths in a loop; past this many the rest are not remembered. */
+    private static final int MAX_DELETE_ON_EXIT = 10_000;
+    /** Absolute paths given to {@code File.deleteOnExit}, in registration order, each once. */
+    private final java.util.Set<String> deleteOnExit = new java.util.LinkedHashSet<>();
     private final List<SimFileOutputStream> openOutputs = new ArrayList<>();
     private String workingDirectory;
     private long writtenBytes;
@@ -301,6 +305,32 @@ public final class VirtualFileSystem {
         Node removed = nodes.remove(key(path));
         events.add("file", "delete", "path", absolute(path), "existed", removed != null);
         return removed != null;
+    }
+
+    /** Remembers a {@code File.deleteOnExit} request; the file goes when the run ends as a JVM exit would. */
+    public void deleteOnExit(String path) {
+        if (deleteOnExit.size() < MAX_DELETE_ON_EXIT) {
+            deleteOnExit.add(absolute(path));
+        }
+    }
+
+    /**
+     * Deletes what {@link #deleteOnExit} collected, last registered first as a JVM does, each
+     * with a {@code file.delete} event. Saved copies of written files are not touched.
+     */
+    public void deleteMarkedOnExit() {
+        List<String> paths = new ArrayList<>(deleteOnExit);
+        deleteOnExit.clear();
+        for (int i = paths.size() - 1; i >= 0; i--) {
+            String path = paths.get(i);
+            Node target = nodes.get(key(path));
+            if (target != null && target.directory && hasChildren(path)) {
+                events.add("file", "delete", "path", path, "existed", true, "result", "refused: directory not empty",
+                        "via", "deleteOnExit");
+                continue;
+            }
+            events.add("file", "delete", "path", path, "existed", nodes.remove(key(path)) != null, "via", "deleteOnExit");
+        }
     }
 
     private boolean hasChildren(String directory) {

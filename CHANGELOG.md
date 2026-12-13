@@ -361,6 +361,10 @@ Notable changes, newest first. The report's JSON layout has its own version,
   behaviour.
 
 ### Docs
+- `docs/GAPS.md`: the gaps a differential gap hunt found (the same harmless program on a real
+  JVM and through the emulator), each checked by a second reviewer, with what an analyst
+  loses, the evidence, a size and a fix. A work list, kept current by removing an entry in the
+  change that fixes it.
 - docs/CONFIG.md describes every option, with the validation rules.
 - docs/DESIGN.md describes the two entry points to the JDK, the objects made inert for JDK
   code, the DNS backstop and the virtual clock.

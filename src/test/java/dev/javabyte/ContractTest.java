@@ -235,6 +235,14 @@ class ContractTest {
         assertEquals(2, missingSample.exitCode(), missingSample.err());
         Cli notAJar = cli("run", write("notes.txt", "plain text").toString(), "-o", out);
         assertEquals(2, notAJar.exitCode(), notAJar.err());
+        Cli rootOnClassPath = cli("run", basics.toString(), "-o", out, "-s", "classpath=['" + temp.getRoot() + "']",
+                "-s", "output.console=quiet");
+        assertEquals(2, rootOnClassPath.exitCode(), rootOnClassPath.err());
+        assertTrue(rootOnClassPath.err().contains("root directory"), rootOnClassPath.err());
+        Cli missingOnClassPath = cli("run", basics.toString(), "-o", out, "-s", "classpath=['" + temp.resolve("no-such.jar") + "']",
+                "-s", "output.console=quiet");
+        assertEquals(2, missingOnClassPath.exitCode(), missingOnClassPath.err());
+        assertTrue(missingOnClassPath.err().contains("does not exist"), missingOnClassPath.err());
         Cli badEntry = cli("run", basics.toString(), "-o", out, "-s", "entryPoints=[{type: method, class: No.Such, method: run}]",
                 "-s", "output.console=quiet");
         assertEquals(2, badEntry.exitCode(), badEntry.err());

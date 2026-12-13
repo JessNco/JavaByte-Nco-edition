@@ -3,6 +3,7 @@ package dev.javabyte.stubs;
 import dev.javabyte.env.NetworkSimulator;
 import dev.javabyte.env.SimDataConnection;
 import dev.javabyte.env.SimHttpConnection;
+import dev.javabyte.env.SimLoaderSupport;
 import dev.javabyte.env.SimNetworkInterface;
 import dev.javabyte.env.SimSocket;
 import dev.javabyte.host.CallContext;
@@ -205,10 +206,9 @@ final class NetworkStubs {
                 return new SimDataConnection(url, data);
             }
             case "jar": {
-                // jar:<archive-url>!/<entry>. Entries of the sample itself are served from the repository.
-                String spec = url.getPath();
-                int bang = spec.indexOf("!/");
-                byte[] data = bang < 0 ? null : vm.classes.resource(spec.substring(bang + 2));
+                // jar:<archive-url>!/<entry>, served from the repository: the sample, the class
+                // path and archives a loader fetched.
+                byte[] data = SimLoaderSupport.resourceAt(vm, url);
                 if (data == null) {
                     throw new FileNotFoundException(url.toString());
                 }

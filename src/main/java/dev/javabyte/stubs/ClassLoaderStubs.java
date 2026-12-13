@@ -7,6 +7,7 @@ import dev.javabyte.env.SimServiceLoader;
 import dev.javabyte.env.SimURLClassLoader;
 import dev.javabyte.env.SimulatedLoader;
 import dev.javabyte.host.CallContext;
+import dev.javabyte.model.ClassRepository;
 import dev.javabyte.model.GuestClass;
 import dev.javabyte.model.GuestMethod;
 import dev.javabyte.model.InstanceState;
@@ -297,13 +298,14 @@ final class ClassLoaderStubs {
                 // The name given to the constructor, held in a field; reading it is harmless.
                 return ctx.receiver instanceof ClassLoader loader ? loader.getName() : null;
             case "getResourceAsStream", "getSystemResourceAsStream":
+                mountIfUrlLoader(vm, ctx, mountedArchives);
                 return ReflectionStubs.resourceStream(vm, stripSlash(ctx.stringArg(0)));
             case "getResource", "getSystemResource", "findResource":
+                mountIfUrlLoader(vm, ctx, mountedArchives);
                 return ReflectionStubs.resourceUrl(vm, stripSlash(ctx.stringArg(0)));
-            case "getResources", "getSystemResources", "findResources": {
-                Object url = ReflectionStubs.resourceUrl(vm, stripSlash(ctx.stringArg(0)));
-                return Collections.enumeration(url == null ? List.of() : List.of(url));
-            }
+            case "getResources", "getSystemResources", "findResources":
+                mountIfUrlLoader(vm, ctx, mountedArchives);
+                return Collections.enumeration(ReflectionStubs.resourceUrls(vm, stripSlash(ctx.stringArg(0))));
             case "getURLs":
                 return ctx.receiver instanceof URLClassLoader ? ctx.proceed() : new URL[0];
             case "addURL":
@@ -422,6 +424,17 @@ final class ClassLoaderStubs {
     }
 
     /**
+     * A resource lookup on a loader the sample made over its own jars reads those jars first,
+     * as a class lookup does: a sample that drops a jar and asks its loader for a resource in
+     * it, before loading any class from it, must find it.
+     */
+    private static void mountIfUrlLoader(VirtualMachine vm, CallContext ctx, Set<String> mountedArchives) {
+        if (ctx.receiver instanceof SimURLClassLoader urlLoader) {
+            mountArchives(vm, urlLoader, mountedArchives);
+        }
+    }
+
+    /**
      * Reads the jars a {@code URLClassLoader} was given or had added, from the virtual disk or
      * simulated network. The built-in loaders' own path is not read: it is the sample itself,
      * already loaded, and extension jars that exist only as names.
@@ -438,8 +451,11 @@ final class ClassLoaderStubs {
                 } else if (url.getProtocol().startsWith("http")) {
                     archive = vm.env.network.http("GET", url.toExternalForm(), Map.of(), new byte[0]).body();
                 }
-                if (archive != null && archive.length > 0) {
-                    vm.classes.addArchive(archive, "URLClassLoader:" + url);
+                // The same bytes under another URL are the same archive: unpacking them again
+                // would keep a second copy of every entry, as often as the sample cares to ask.
+                if (archive != null && archive.length > 0 && mounted.add("sha256:" + VirtualMachine.sha256(archive))) {
+                    vm.classes.addArchive(archive, "URLClassLoader:" + url,
+                            new ClassRepository.Source(ClassRepository.SourceKind.URL, url.toExternalForm()));
                     vm.artifacts.save("loaded-archives", VirtualMachine.sha256(archive).substring(0, 16) + ".jar", archive);
                 }
             } catch (IOException e) {

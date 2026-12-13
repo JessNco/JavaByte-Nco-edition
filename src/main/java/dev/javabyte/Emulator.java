@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
@@ -105,12 +106,29 @@ public final class Emulator {
 
             byte[] sampleBytes = Files.isDirectory(samplePath) ? new byte[0] : Files.readAllBytes(samplePath);
             Manifest manifest = loadSample(vm.classes, samplePath, sampleBytes, "sample");
+            java.util.Set<String> taken = new java.util.HashSet<>();
+            taken.add(samplePath.getFileName().toString().toLowerCase(java.util.Locale.ROOT));
+            java.util.Set<Path> listed = new java.util.HashSet<>();
+            listed.add(samplePath.toAbsolutePath().normalize());
+            Map<String, Path> besideSample = new LinkedHashMap<>();
             for (String extra : config.classpath) {
                 Path extraPath = Path.of(extra);
-                loadSample(vm.classes, extraPath, Files.isDirectory(extraPath) ? new byte[0] : Files.readAllBytes(extraPath),
-                        "classpath");
+                if (!Files.exists(extraPath)) {
+                    throw new ConfigException("classpath: " + extra + " does not exist");
+                }
+                if (!listed.add(extraPath.toAbsolutePath().normalize())) {
+                    continue; // listed twice, or the sample itself: one place, as on a real class path
+                }
+                boolean directory = Files.isDirectory(extraPath);
+                String name = nameBesideSample(extraPath, taken);
+                loadSample(vm.classes, extraPath, directory ? new byte[0] : Files.readAllBytes(extraPath), "classpath",
+                        new ClassRepository.Source(directory ? ClassRepository.SourceKind.DIRECTORY : ClassRepository.SourceKind.ARCHIVE, name));
+                besideSample.put(name, extraPath);
             }
             vm.env.initialise(samplePath.getFileName().toString(), sampleBytes);
+            for (Map.Entry<String, Path> entry : besideSample.entrySet()) {
+                mountBesideSample(vm, entry.getKey(), entry.getValue());
+            }
 
             String mainClass = manifest == null ? null : manifest.getMainAttributes().getValue("Main-Class");
             Report report = new Report(config, samplePath, sampleBytes, mainClass, vm);
@@ -241,6 +259,68 @@ public final class Emulator {
      * @throws ConfigException if the path is neither an archive, a class file nor a directory
      */
     public static Manifest loadSample(ClassRepository repository, Path path, byte[] bytes, String origin) throws IOException {
+        return loadSample(repository, path, bytes, origin, ClassRepository.Source.SAMPLE);
+    }
+
+    /**
+     * The name a class-path entry has for the sample: its file name, as a file or directory
+     * beside the sample. Where it is on this machine is never shown. Two entries with one file
+     * name (or one named like the sample) would otherwise be one place to the sample, so the
+     * later one goes into a directory of its own, {@code lib2/name}, {@code lib3/name}.
+     *
+     * @param taken names given out so far, in lower case; this one is added
+     */
+    private static String nameBesideSample(Path entry, java.util.Set<String> taken) {
+        Path file = entry.toAbsolutePath().normalize().getFileName();
+        if (file == null) {
+            // A root directory: it has no name, and reading all of it is never what was meant.
+            throw new ConfigException("classpath: " + entry + " is a root directory, not a library");
+        }
+        String base = file.toString();
+        String name = base;
+        for (int n = 2; !taken.add(name.toLowerCase(java.util.Locale.ROOT)); n++) {
+            name = "lib" + n + '/' + base;
+        }
+        return name;
+    }
+
+    /**
+     * Puts a class-path entry on the virtual disk where its resource URLs say it is, so that
+     * the sample finds the same thing whether it opens the URL, turns it into a {@code File}
+     * or opens the archive as a {@code JarFile}. The files are part of the machine, like the
+     * sample itself: not something the sample wrote.
+     *
+     * @param name the entry's name beside the sample, from {@link #nameBesideSample}
+     */
+    private static void mountBesideSample(VirtualMachine vm, String name, Path entry) throws IOException {
+        dev.javabyte.env.VirtualFileSystem disk = vm.env.files;
+        String place = disk.parent(disk.absolute(vm.env.samplePath()));
+        for (String part : name.split("/")) {
+            place = disk.join(place, part);
+        }
+        if (!Files.isDirectory(entry)) {
+            disk.addFile(place, Files.readAllBytes(entry));
+            return;
+        }
+        disk.addDirectory(place);
+        try (Stream<Path> files = Files.walk(entry)) {
+            for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile).sorted()::iterator) {
+                String at = place;
+                for (Path part : entry.relativize(file)) {
+                    at = disk.join(at, part.toString());
+                }
+                disk.addFile(at, Files.readAllBytes(file));
+            }
+        }
+    }
+
+    /**
+     * Loads a sample or class-path entry, as {@link #loadSample(ClassRepository, Path, byte[], String)}.
+     *
+     * @param source the place its resources are at, as the sample is to see it
+     */
+    static Manifest loadSample(ClassRepository repository, Path path, byte[] bytes, String origin,
+            ClassRepository.Source source) throws IOException {
         if (Files.isDirectory(path)) {
             Manifest manifest = null;
             try (Stream<Path> files = Files.walk(path)) {
@@ -250,7 +330,7 @@ public final class Emulator {
                     if (relative.endsWith(".class")) {
                         repository.addClassBytes(relative.substring(0, relative.length() - ".class".length()), data, origin);
                     }
-                    repository.addResource(relative, data);
+                    repository.addResource(relative, data, source);
                     if (relative.equalsIgnoreCase("META-INF/MANIFEST.MF")) {
                         manifest = new Manifest(new ByteArrayInputStream(data));
                     }
@@ -259,7 +339,7 @@ public final class Emulator {
             return manifest;
         }
         if (isArchive(bytes)) {
-            return repository.addArchive(bytes, origin);
+            return repository.addArchive(bytes, origin, source);
         }
         if (!isClassFile(bytes)) {
             throw new ConfigException(path + " is neither a jar/zip archive nor a class file");

@@ -1,11 +1,13 @@
 package dev.javabyte.env;
 
+import dev.javabyte.model.ClassRepository;
 import dev.javabyte.shell.ShellInstance;
 import dev.javabyte.vm.VirtualMachine;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
@@ -36,37 +38,132 @@ public final class SimLoaderSupport {
     }
 
     /**
-     * The URL of a resource in the sample's archive, or null if the archive has no such
-     * resource. The URL has the form a real loader would give ({@code jar:file:...!/name}), but
-     * opening it is refused.
+     * The URL of a resource: the first place that has it, the sample before the class path, as
+     * a real loader's {@code getResource} answers. Null if there is none. The URL has the form
+     * a real loader would give ({@code jar:file:...!/name}), but opening it is refused; see
+     * {@link #resourceUrls}.
      *
      * @param vm the run the loader belongs to; null answers nothing
      */
     public static URL resource(VirtualMachine vm, String name) {
-        String path = strip(name);
-        if (vm == null || path == null || vm.classes.resource(path) == null) {
+        List<URL> all = resourceUrls(vm, strip(name));
+        return all.isEmpty() ? null : all.get(0);
+    }
+
+    /** Every URL for a resource, as an enumeration; see {@link #resourceUrls}. */
+    public static Enumeration<URL> resources(VirtualMachine vm, String name) {
+        return Collections.enumeration(resourceUrls(vm, strip(name)));
+    }
+
+    /**
+     * Every URL for a resource, one for each place that has a file at that path: the sample's
+     * first, then the class path's in order, then archives a loader fetched, as a real
+     * loader's {@code getResources} lists them. Each jar brings its own service files and
+     * manifest under the same path, and libraries that enumerate them must see them all.
+     *
+     * <p>Every URL is built on a handler that refuses to open it, so JDK code that is handed
+     * one (a {@code HashMap} hashing it, a parser asked to read it) can neither resolve its host
+     * nor read whatever is really at that path. The sample's own reads go through the stubs,
+     * which answer from {@link #resourceAt}.
+     *
+     * @param path the resource's path without a leading slash; null answers nothing
+     */
+    public static List<URL> resourceUrls(VirtualMachine vm, String path) {
+        if (vm == null || path == null) {
+            return List.of();
+        }
+        List<URL> urls = new ArrayList<>();
+        for (ClassRepository.ResourceCopy copy : vm.classes.resourceCopies(path)) {
+            try {
+                boolean directory = copy.source().kind() == ClassRepository.SourceKind.DIRECTORY;
+                String text = directory ? locationUrl(vm, copy.source()) + '/' + path
+                        : "jar:" + locationUrl(vm, copy.source()) + "!/" + path;
+                urls.add(new URL(null, text, new SimURLStreamHandler(directory ? "file" : "jar", refused -> {
+                    if (VirtualMachine.current() == vm) {
+                        vm.events.addOnce("url-open:" + refused.toExternalForm(), "policy", "blocked",
+                                "kind", "url-open-by-jdk", "member", refused.toExternalForm());
+                    }
+                })));
+            } catch (MalformedURLException e) {
+                // A place whose URL cannot be written down names nothing the sample could open.
+            }
+        }
+        return urls;
+    }
+
+    /**
+     * The URL of a place resources come from, as the sample sees it: the sample's own path on
+     * the virtual disk; a class-path archive or directory as a file or directory beside the
+     * sample (where it really is on the analysis machine is never shown); or the URL a loader
+     * fetched an archive from.
+     */
+    public static String locationUrl(VirtualMachine vm, ClassRepository.Source source) throws MalformedURLException {
+        switch (source.kind()) {
+            case SAMPLE:
+                return fileUrl(vm, vm.env.samplePath()).toExternalForm();
+            case URL:
+                return source.name();
+            default: {
+                String beside = vm.env.files.parent(vm.env.files.absolute(vm.env.samplePath()));
+                String text = fileUrl(vm, vm.env.files.join(beside, source.name())).toExternalForm();
+                // A directory's URL is written without the closing slash, so that a path can follow.
+                return text.endsWith("/") ? text.substring(0, text.length() - 1) : text;
+            }
+        }
+    }
+
+    /**
+     * The bytes behind a resource URL, for the stubs that open one.
+     *
+     * <ul>
+     *   <li>A {@code jar:} URL naming a known place (the sample, a class-path archive, an archive
+     *       a loader fetched): that place's file at the entry, or null if it has none there.
+     *   <li>A {@code jar:} URL naming an archive that is not known: the first copy of the entry,
+     *       as for every {@code jar:} URL before places were told apart. Samples write their
+     *       own archive's URL in more than one spelling.
+     * </ul>
+     *
+     * <p>A {@code file:} URL into a class-path directory is not answered here: those files are
+     * on the virtual disk, where every way of reading a file finds them.
+     *
+     * @param url a {@code jar:} URL
+     * @return null if there is nothing to read at the URL
+     */
+    public static byte[] resourceAt(VirtualMachine vm, URL url) {
+        String spec = url.getPath();
+        int bang = spec.indexOf("!/");
+        if (bang < 0) {
             return null;
         }
+        String archive = spec.substring(0, bang);
+        String entry = spec.substring(bang + 2);
+        for (ClassRepository.Source source : vm.classes.sources()) {
+            if (source.kind() != ClassRepository.SourceKind.DIRECTORY && archive.equals(locationOrNull(vm, source))) {
+                return copyFrom(vm, source, entry);
+            }
+        }
+        List<ClassRepository.ResourceCopy> copies = vm.classes.resourceCopies(entry);
+        return copies.isEmpty() ? null : copies.get(0).data();
+    }
+
+    private static String locationOrNull(VirtualMachine vm, ClassRepository.Source source) {
         try {
-            URL sample = fileUrl(vm, vm.env.samplePath());
-            return new URL(null, "jar:" + sample.toExternalForm() + "!/" + path, new SimURLStreamHandler("jar", refused -> {
-                if (VirtualMachine.current() == vm) {
-                    vm.events.addOnce("url-open:" + refused.toExternalForm(), "policy", "blocked",
-                            "kind", "url-open-by-jdk", "member", refused.toExternalForm());
-                }
-            }));
+            return locationUrl(vm, source);
         } catch (MalformedURLException e) {
             return null;
         }
     }
 
-    /** Every URL for a resource: the one from {@link #resource}, or none. */
-    public static Enumeration<URL> resources(VirtualMachine vm, String name) {
-        URL url = resource(vm, name);
-        return Collections.enumeration(url == null ? List.of() : List.of(url));
+    private static byte[] copyFrom(VirtualMachine vm, ClassRepository.Source source, String path) {
+        for (ClassRepository.ResourceCopy copy : vm.classes.resourceCopies(path)) {
+            if (copy.source().equals(source)) {
+                return copy.data();
+            }
+        }
+        return null;
     }
 
-    /** The bytes of a resource in the sample's archive, as a stream; null if there is none. */
+    /** The bytes of a resource, from the first place that has it, as a stream; null if there is none. */
     public static InputStream stream(VirtualMachine vm, String name) {
         String path = strip(name);
         byte[] data = vm == null || path == null ? null : vm.classes.resource(path);

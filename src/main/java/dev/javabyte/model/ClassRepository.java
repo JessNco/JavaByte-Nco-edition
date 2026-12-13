@@ -39,11 +39,16 @@ public final class ClassRepository {
     private final Map<String, GuestClass> loaded = new LinkedHashMap<>();
     private final Map<String, byte[]> resources = new LinkedHashMap<>();
     /**
-     * Every copy of each {@code META-INF/services/} file, in class-path order. {@link #resources}
-     * keeps the first file at a path, as a class loader's {@code getResource} does; a service
-     * lookup reads them all, since each jar lists its own providers under the same path.
+     * Every copy of each resource, in class-path order, with the place it came from.
+     * {@link #resources} keeps the first file at a path, as a class loader's
+     * {@code getResource} does; {@code getResources} and service lookups see them all, since
+     * each jar has its own files under the same path (a service file, a manifest). One place
+     * contributes one copy of a path, as one jar does to a real loader, however often an
+     * archive repeats an entry name.
      */
-    private final Map<String, List<byte[]>> serviceFiles = new LinkedHashMap<>();
+    private final Map<String, List<ResourceCopy>> copies = new LinkedHashMap<>();
+    /** Every place resources were added from, the sample first. */
+    private final List<Source> sources = new ArrayList<>(List.of(Source.SAMPLE));
     private final List<String> unparseable = new ArrayList<>();
     private BiConsumer<GuestClass, String> onLoad = (cls, origin) -> {};
     private java.util.function.Predicate<String> missingClassResolver = name -> false;
@@ -71,6 +76,16 @@ public final class ClassRepository {
      * @return the archive's manifest, or null if it has none
      */
     public Manifest addArchive(byte[] archive, String origin) throws IOException {
+        return addArchive(archive, origin, Source.SAMPLE);
+    }
+
+    /**
+     * Adds every entry of a jar or zip held in memory, as {@link #addArchive(byte[], String)}.
+     *
+     * @param source the place the archive is at, as the sample is to see it
+     */
+    public Manifest addArchive(byte[] archive, String origin, Source source) throws IOException {
+        remember(source);
         Manifest manifest = null;
         int entriesRead = 0;
         long kept = 0;
@@ -103,7 +118,7 @@ public final class ClassRepository {
                     addClassBytes(name.substring(0, name.length() - ".class".length()), data, origin);
                 }
                 // Classes are also kept as resources: loaders read their own .class files as data.
-                putResource(name, data);
+                putResource(name, data, source);
                 entriesRead++;
                 if (name.equalsIgnoreCase("META-INF/MANIFEST.MF")) {
                     manifest = readManifest(data);
@@ -147,27 +162,84 @@ public final class ClassRepository {
         return name;
     }
 
+    /** Adds one resource of the sample itself; the first file at a path wins. */
     public void addResource(String path, byte[] data) {
-        putResource(path, data);
+        addResource(path, data, Source.SAMPLE);
     }
 
-    private void putResource(String path, byte[] data) {
-        resources.putIfAbsent(path, data);
-        if (path.startsWith(SERVICES)) {
-            serviceFiles.computeIfAbsent(path, unused -> new ArrayList<>()).add(data);
+    /** Adds one resource from {@code source}, such as a file of a class-path directory. */
+    public void addResource(String path, byte[] data, Source source) {
+        remember(source);
+        putResource(path, data, source);
+    }
+
+    private void remember(Source source) {
+        if (!sources.contains(source)) {
+            sources.add(source);
         }
     }
 
-    private static final String SERVICES = "META-INF/services/";
+    private void putResource(String path, byte[] data, Source source) {
+        resources.putIfAbsent(path, data);
+        List<ResourceCopy> known = copies.get(path);
+        if (known == null) {
+            copies.put(path, List.of(new ResourceCopy(source, data))); // nearly every path has one copy
+        } else if (!known.get(known.size() - 1).source().equals(source)) {
+            // A second place has the path. (An archive that repeats a name adds nothing: the
+            // first entry is the one a loader finds, and a sample could repeat one a million times.)
+            if (known.size() == 1) {
+                known = new ArrayList<>(known);
+                copies.put(path, known);
+            }
+            known.add(new ResourceCopy(source, data));
+        }
+    }
+
+    /** What kind of place resources come from, which decides the shape of their URLs. */
+    public enum SourceKind {
+        /** The sample itself. */
+        SAMPLE,
+        /** A class-path archive, known to the sample as a file beside it. */
+        ARCHIVE,
+        /** A class-path directory, known to the sample as a directory beside it. */
+        DIRECTORY,
+        /** An archive a loader of the sample fetched from a URL. */
+        URL
+    }
 
     /**
-     * The provider files for a service from the sample and every class-path archive, the
-     * sample's first; empty if none names the service.
+     * A place resources come from.
+     *
+     * @param name for an archive or directory of the class path, its path relative to the
+     *             sample's directory (its file name, never its path on the analysis machine);
+     *             for {@link SourceKind#URL}, the URL; for the sample, empty
+     */
+    public record Source(SourceKind kind, String name) {
+        /** The sample itself. */
+        public static final Source SAMPLE = new Source(SourceKind.SAMPLE, "");
+    }
+
+    /** One file at a resource path, and the place it is in. */
+    public record ResourceCopy(Source source, byte[] data) {}
+
+    /** Every place resources were added from, the sample first, then in class-path order. */
+    public List<Source> sources() {
+        return List.copyOf(sources);
+    }
+
+    /** Every file at a resource path, the sample's first, then in class-path order; empty if there is none. */
+    public List<ResourceCopy> resourceCopies(String path) {
+        return copies.getOrDefault(path, List.of());
+    }
+
+    /**
+     * The provider files for a service from the sample, every class-path entry and every
+     * archive a loader fetched, the sample's first; empty if none names the service.
      *
      * @param service binary name of the service type, which is the file's name
      */
     public List<byte[]> serviceFiles(String service) {
-        return serviceFiles.getOrDefault(SERVICES + service, List.of());
+        return resourceCopies("META-INF/services/" + service).stream().map(ResourceCopy::data).toList();
     }
 
     /** Returns the interpreted class with this internal name, or null if it is not a guest class. */

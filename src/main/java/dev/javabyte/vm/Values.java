@@ -3,6 +3,7 @@ package dev.javabyte.vm;
 import dev.javabyte.model.GuestClass;
 import dev.javabyte.model.GuestInstance;
 import dev.javabyte.model.PendingInstance;
+import dev.javabyte.model.PhantomObject;
 import dev.javabyte.model.PlainObject;
 import java.lang.reflect.Array;
 import java.nio.charset.StandardCharsets;
@@ -142,6 +143,9 @@ public final class Values {
         }
         if (value instanceof PlainObject plain) {
             return plain.identityString();
+        }
+        if (value instanceof PhantomObject phantom) {
+            return phantom.describe();
         }
         if (value instanceof GuestInstance guest) {
             return guest.javabyte$state().type.dottedName() + '@'

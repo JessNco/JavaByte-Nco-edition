@@ -1,6 +1,7 @@
 package dev.javabyte.stubs;
 
 import dev.javabyte.env.SimFile;
+import dev.javabyte.env.SimLoaderSupport;
 import dev.javabyte.env.SimPackage;
 import dev.javabyte.host.CallContext;
 import dev.javabyte.host.StubRegistry;
@@ -332,7 +333,7 @@ final class ReflectionStubs {
             case "getInterfaces", "getGenericInterfaces": {
                 List<Object> interfaces = new ArrayList<>();
                 for (String iface : cls.node.interfaces) {
-                    interfaces.add(vm.types.classMirror(Type.getObjectType(iface)));
+                    interfaces.add(vm.types.typeMirror(Type.getObjectType(iface)));
                 }
                 return interfaces.toArray();
             }
@@ -514,14 +515,24 @@ final class ReflectionStubs {
      * The {@code jar:} URL of a resource in the sample, or null if it has none; nothing can be
      * fetched through it except by the stubs.
      */
-    static Object resourceUrl(VirtualMachine vm, String path) throws java.net.MalformedURLException {
-        boolean found = vm.classes.resource(path) != null;
-        vm.events.addOnce("resource-url:" + path, "resource", "locate", "name", path, "found", found);
-        return found ? new URL("jar:" + sampleUrl(vm) + "!/" + path) : null;
+    static Object resourceUrl(VirtualMachine vm, String path) {
+        List<URL> all = resourceUrls(vm, path);
+        return all.isEmpty() ? null : all.get(0);
     }
 
+    /**
+     * The URLs of a resource, one for each place that has it, as {@code getResources} lists
+     * them on a real JVM ({@link SimLoaderSupport#resourceUrls}); the lookup is recorded.
+     */
+    static List<URL> resourceUrls(VirtualMachine vm, String path) {
+        List<URL> urls = SimLoaderSupport.resourceUrls(vm, path);
+        vm.events.addOnce("resource-url:" + path, "resource", "locate", "name", path, "found", !urls.isEmpty());
+        return urls;
+    }
+
+    /** Where the sample is, as a URL that JDK code cannot open. */
     private static URL sampleUrl(VirtualMachine vm) throws java.net.MalformedURLException {
-        return new SimFile(vm.env.files, vm.env.samplePath()).toURI().toURL();
+        return SimLoaderSupport.fileUrl(vm, vm.env.samplePath());
     }
 
     /** The protection domain samples use to find the path of their own jar. */
@@ -589,7 +600,7 @@ final class ReflectionStubs {
             case "getParameterCount":
                 return method.argTypes.length;
             case "getReturnType", "getGenericReturnType":
-                return vm.types.classMirror(method.returnType);
+                return vm.types.typeMirror(method.returnType);
             case "getModifiers":
                 return method.node.access & Modifier.methodModifiers();
             case "getDeclaringClass":
@@ -628,7 +639,7 @@ final class ReflectionStubs {
     private static Object[] mirrorsOf(VirtualMachine vm, Type[] types) {
         Object[] mirrors = new Object[types.length];
         for (int i = 0; i < types.length; i++) {
-            mirrors[i] = vm.types.classMirror(types[i]);
+            mirrors[i] = vm.types.typeMirror(types[i]);
         }
         return mirrors;
     }
@@ -724,7 +735,7 @@ final class ReflectionStubs {
             case "getName":
                 return field.name;
             case "getType", "getGenericType":
-                return vm.types.classMirror(type);
+                return vm.types.typeMirror(type);
             case "getModifiers":
                 return field.access & Modifier.fieldModifiers();
             case "getDeclaringClass":

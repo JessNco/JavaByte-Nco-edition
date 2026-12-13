@@ -368,8 +368,85 @@ public final class VirtualMachine {
 
     /** Prepares an emulator-created exception for delivery to the guest. */
     public GuestThrow raise(Throwable throwable) {
-        stampTrace(throwable);
-        return new GuestThrow(throwable);
+        Throwable shown = withoutEmulatorNames(throwable, 0);
+        stampTrace(shown);
+        cleanCauses(shown);
+        return new GuestThrow(shown);
+    }
+
+    /**
+     * Gives every cause and suppressed exception below {@code top} a trace the sample may read.
+     * The top of a chain is rewritten where it is raised; without this the causes kept the
+     * analysis JVM's own trace, with the emulator's frames, the reflection machinery and the
+     * module versions of the real JDK in it. An exception that came from guest code is left
+     * as it is.
+     */
+    private void cleanCauses(Throwable top) {
+        java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        seen.add(top);
+        java.util.ArrayDeque<Throwable> queue = new java.util.ArrayDeque<>();
+        queue.add(top);
+        while (!queue.isEmpty() && seen.size() < 64) {
+            Throwable current = queue.poll();
+            List<Throwable> below = new ArrayList<>(java.util.Arrays.asList(current.getSuppressed()));
+            if (current.getCause() != null) {
+                below.add(current.getCause());
+            }
+            for (Throwable inner : below) {
+                if (!seen.add(inner)) {
+                    continue;
+                }
+                StackTraceElement[] trace = inner.getStackTrace();
+                boolean guest = trace.length > 0 && classes.contains(trace[0].getClassName().replace('.', '/'));
+                boolean emulator = java.util.Arrays.stream(trace).anyMatch(frame -> frame.getClassName().startsWith("dev.javabyte.")
+                        || frame.getModuleName() != null);
+                if (!guest && emulator) {
+                    List<StackTraceElement> combined = leadingJdkFrames(trace);
+                    combined.addAll(java.util.Arrays.asList(guestStackTrace()));
+                    inner.setStackTrace(combined.toArray(StackTraceElement[]::new));
+                }
+                queue.add(inner);
+            }
+        }
+    }
+
+    /** A class name of the emulator's, as it appears in a JDK exception's message. */
+    private static final java.util.regex.Pattern EMULATOR_NAME = java.util.regex.Pattern.compile(
+            "dev\\.javabyte\\.(model|vm|env|host|stubs|shell|report|config|cli|plugin|nativebridge)\\.[A-Za-z0-9_.$]+");
+    /** What newer JDKs append to a cast failure: the module and loader of both classes. */
+    private static final java.util.regex.Pattern MODULE_NOTE = java.util.regex.Pattern.compile(" \\(.* (is|are) in .*\\)$");
+
+    /**
+     * The exception to show the sample in place of one whose message, or whose cause's, names a
+     * class of the emulator. JDK code that is handed one of the emulator's stand-ins says so
+     * in its message ("class dev.javabyte.model.PhantomObject cannot be cast to ..."), which
+     * tells the sample what is analysing it. The message is rewritten with {@code Object} for
+     * the stand-in, on a new exception of the same class with the same trace; one that cannot
+     * be rebuilt (no constructor taking a message) is shown as it is.
+     */
+    private Throwable withoutEmulatorNames(Throwable throwable, int depth) {
+        if (throwable == null || depth > 16) {
+            return throwable;
+        }
+        Throwable cause = throwable.getCause();
+        Throwable cleanCause = cause == throwable ? cause : withoutEmulatorNames(cause, depth + 1);
+        String message = throwable.getMessage();
+        boolean named = message != null && EMULATOR_NAME.matcher(message).find();
+        if (!named && cleanCause == cause) {
+            return throwable;
+        }
+        String shown = named ? MODULE_NOTE.matcher(EMULATOR_NAME.matcher(message).replaceAll("java.lang.Object")).replaceFirst("") : message;
+        try {
+            Throwable copy = shown == null ? throwable.getClass().getConstructor().newInstance()
+                    : throwable.getClass().getConstructor(String.class).newInstance(shown);
+            if (cleanCause != null) {
+                copy.initCause(cleanCause);
+            }
+            copy.setStackTrace(throwable.getStackTrace());
+            return copy;
+        } catch (ReflectiveOperationException | RuntimeException notRebuildable) {
+            return throwable;
+        }
     }
 
     /**
@@ -381,13 +458,15 @@ public final class VirtualMachine {
      * {@code NumberFormatException.forInputString}, not in the sample's own method, and samples
      * that index into the trace rely on that.
      */
-    public GuestThrow raiseKeepingTrace(Throwable throwable) {
+    public GuestThrow raiseKeepingTrace(Throwable original) {
+        Throwable throwable = isGuestOrigin(original) ? original : withoutEmulatorNames(original, 0);
         StackTraceElement[] trace = throwable.getStackTrace();
         boolean alreadyGuest = trace.length > 0 && classes.contains(trace[0].getClassName().replace('.', '/'));
         if (!alreadyGuest) {
             List<StackTraceElement> combined = leadingJdkFrames(trace);
             combined.addAll(java.util.Arrays.asList(guestStackTrace()));
             throwable.setStackTrace(combined.toArray(StackTraceElement[]::new));
+            cleanCauses(throwable);
         }
         return new GuestThrow(throwable);
     }

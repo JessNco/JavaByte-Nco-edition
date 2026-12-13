@@ -417,15 +417,13 @@ public final class InvocationRouter {
             return runStub(byReceiver.stub(), new CallContext(vm, byReceiver.stubOwner(), name, desc, receiver, args, special));
         }
         if (receiver instanceof PhantomObject phantom) {
-            vm.events.addOnce(phantom.type + name + desc, "policy", "phantom-call",
-                    "method", phantom.type + '.' + name + desc);
-            return neutralResult(desc);
+            return phantomCall(phantom.type, name, desc, phantom);
         }
         if (receiver instanceof PlainObject plain) {
             // The method belongs to a superclass the sample expects but which is not available.
             vm.events.addOnce(owner + name + desc, "gap", "phantom-superclass-call",
                     "class", plain.javabyte$state().type.name, "method", owner + '.' + name + desc);
-            return neutralResult(desc);
+            return placeholderResult(desc, null);
         }
         if (isMirror(receiver) && !"java/lang/Object".equals(owner)) {
             return gap("unsupported operation on " + vm.types.nameOf(receiver) + ": " + name + desc, desc);
@@ -446,8 +444,7 @@ public final class InvocationRouter {
         }
         if (vm.host.findClass(owner) == null) {
             missingClass(owner);
-            vm.events.addOnce(owner + name + desc, "policy", "phantom-call", "method", owner + '.' + name + desc);
-            return neutralResult(desc);
+            return phantomCall(owner, name, desc, null);
         }
         if (byReceiver != null && byReceiver.denied()) {
             return blocked(byReceiver.stubOwner(), name, desc, "method");
@@ -596,6 +593,11 @@ public final class InvocationRouter {
             StackTraceElement origin = unchecked.getStackTrace().length > 0 ? unchecked.getStackTrace()[0] : null;
             vm.events.addOnce("stub:" + context.signature() + origin, "gap", "stub-exception",
                     "stub", context.signature(), "exception", unchecked.toString(), "at", String.valueOf(origin));
+            if (unchecked instanceof NullPointerException && String.valueOf(unchecked.getMessage()).startsWith("Cannot ")) {
+                // The analysis JVM's description of a null inside the stub: it names the
+                // emulator's own variables, in wording the advertised Java does not have.
+                throw vm.raise(new NullPointerException());
+            }
             throw vm.raise(unchecked);
         } catch (Exception checked) {
             // By contract, a checked exception from a stub is the simulated API's own failure,
@@ -682,8 +684,62 @@ public final class InvocationRouter {
         vm.events.addOnce(owner, "gap", "missing-class", "class", owner);
     }
 
+    /**
+     * The class literal ({@code ldc}) of a class that is neither the sample's nor the JDK's.
+     * Treated as every other reference to such a class ({@link #missingClass}): the error where
+     * the code is prepared for it, otherwise the gap and a stand-in, here a class object that
+     * has the class's name and nothing else ({@link GuestClass#missing}). Mods name game
+     * classes by their literal to key a map or to log a name; on the real game the literal
+     * resolves, and throwing here stopped the sample where it never stops.
+     */
+    public Object missingClassLiteral(String owner) {
+        missingClass(owner);
+        return vm.types.missingClassMirror(owner);
+    }
+
+    /**
+     * An array type named in the code (a literal, {@code new Foo[n]}) whose element class is
+     * nowhere: the error where the code is prepared for it, otherwise the gap; the array is
+     * then one of {@code Object}.
+     */
+    void missingArrayElement(String element) {
+        missingClass(element);
+    }
+
+    /** Static fields of missing classes: what was first read, or last written, by owner and name. */
+    private final java.util.Map<String, Object> missingStatics = new java.util.HashMap<>();
+
+    /**
+     * A read of a static field of a class that is nowhere: the error where the code is prepared
+     * for it, otherwise the gap and the value a call returning the field's type would get. The
+     * field keeps that value: an enum constant read twice is the same object both times, and
+     * a write is read back.
+     *
+     * @param desc the field's descriptor
+     */
+    Object missingStatic(String owner, String name, String desc) {
+        missingClass(owner);
+        String key = owner + '.' + name;
+        if (!missingStatics.containsKey(key)) {
+            missingStatics.put(key, placeholderResult("()" + desc, null));
+        }
+        return missingStatics.get(key);
+    }
+
+    /** A write to a static field of a class that is nowhere: as {@link #missingStatic}, and kept. */
+    void missingStaticWrite(String owner, String name, Object value) {
+        missingClass(owner);
+        missingStatics.put(owner + '.' + name, value);
+    }
+
+    /** A call answered by a placeholder: recorded once per method, and given {@link #placeholderResult}. */
+    private Object phantomCall(String type, String name, String desc, PhantomObject receiver) {
+        vm.events.addOnce(type + name + desc, "policy", "phantom-call", "method", type + '.' + name + desc);
+        return placeholderResult(desc, receiver);
+    }
+
     /** Throws the guest's {@code NoClassDefFoundError} for {@code owner} if the running code is prepared for it. */
-    void absentIfPreparedFor(String owner) {
+    private void absentIfPreparedFor(String owner) {
         GuestMethod prepared = vm.preparedForMissingClass();
         if (prepared != null) {
             vm.events.addOnce("absent:" + owner, "class", "absent", "class", owner, "handledBy", prepared.id);
@@ -720,6 +776,103 @@ public final class InvocationRouter {
     }
 
     /**
+     * Records that a JDK method could not be called with what the sample gave it (a stand-in
+     * where the JDK needs the real thing) and answers as a constructor in the same position
+     * does: with a placeholder of the declared type, so that the calls the sample makes on the
+     * result are reported and it carries on. Null would stop it at the next line, which says
+     * nothing about the sample. Results that are plain values (a string, a number, a class,
+     * {@code Object}) and arrays stay as {@link #gap} gives them.
+     */
+    public Object uncallable(String message, String desc) {
+        Object neutral = gap(message, desc);
+        Type type = Type.getReturnType(desc);
+        if (neutral != null || type.getSort() != Type.OBJECT || PLAIN_VALUES.contains(type.getInternalName())) {
+            return neutral;
+        }
+        return new PhantomObject(type.getInternalName());
+    }
+
+    /** Return types for which a placeholder would only confuse: values the sample prints or computes with. */
+    private static final java.util.Set<String> PLAIN_VALUES = java.util.Set.of("java/lang/Object", "java/lang/String",
+            "java/lang/Class", "java/lang/CharSequence", "java/lang/Number", "java/lang/Boolean", "java/lang/Character",
+            "java/lang/Byte", "java/lang/Short", "java/lang/Integer", "java/lang/Long", "java/lang/Float", "java/lang/Double");
+
+    /**
+     * The value a call into a class that is not there returns (a missing class, a placeholder
+     * object, a superclass the sample expects). As {@link #neutralResult}, except for arrays,
+     * which are never null. Such a call is most often a game enum's {@code values()}, and a
+     * real game hands back its constants; code loops over them, reads their length, or builds
+     * the table javac makes for a {@code switch} on the enum, sized by {@code values().length}
+     * and indexed by {@code ordinal()}. Null stops all of that where a real run never stops.
+     *
+     * <p>An array of a type that is itself unavailable gets one placeholder element: a loop runs
+     * once and is reported, and {@code ordinal()} on a placeholder (0) stays in bounds. That
+     * element answers its own array-returning calls with an empty array, or code that walks a
+     * tree ({@code node.children()}, recursively) would never come to an end. Any other array is
+     * empty. A result of one of the JDK's container types is an empty container
+     * ({@link #emptyContainer}), and a result of the placeholder's own type is another
+     * placeholder, up to {@link #OWN_TYPE_CHAIN} deep. Calls that policy refuses keep null,
+     * which is what many JDK methods return on failure.
+     *
+     * @param receiver the placeholder the call was made on, or null for a static call or a
+     *                 call on some other object
+     */
+    private Object placeholderResult(String desc, PhantomObject receiver) {
+        Type type = Type.getReturnType(desc);
+        if (type.getSort() != Type.ARRAY) {
+            Object neutral = neutralResult(desc);
+            if (neutral instanceof PhantomObject next && receiver != null && next.type.equals(receiver.type)) {
+                // The placeholder's own type again: parent(), next(), or a builder's setX().
+                return receiver.arrayElement || receiver.depth >= OWN_TYPE_CHAIN
+                        ? null : new PhantomObject(next.type, false, receiver.depth + 1);
+            }
+            return neutral == null && type.getSort() == Type.OBJECT ? emptyContainer(type.getInternalName()) : neutral;
+        }
+        Type element = type.getElementType();
+        boolean bottom = receiver != null && receiver.arrayElement;
+        if (!bottom && type.getDimensions() == 1 && element.getSort() == Type.OBJECT && !usable(element.getInternalName())) {
+            Object[] one = (Object[]) Arrays.newMulti(vm, type.getDescriptor(), new int[] {1});
+            one[0] = new PhantomObject(element.getInternalName(), true);
+            return one;
+        }
+        return Arrays.newMulti(vm, type.getDescriptor(), new int[] {0});
+    }
+
+    /**
+     * How long a chain of calls that each return the placeholder's own type may get before it
+     * ends in null. Longer than any chain written out by hand (a fluent builder), and short
+     * enough that a loop walking to a root or the end of a list ends at once.
+     */
+    private static final int OWN_TYPE_CHAIN = 64;
+
+    /**
+     * For a call on a placeholder that returns one of the JDK's container types: an empty one,
+     * for the reason arrays are never null. The sample goes on to loop over the result, and a
+     * loop over nothing says more about it than a {@code NullPointerException} does. Null for
+     * every other type.
+     */
+    private static Object emptyContainer(String type) {
+        switch (type) {
+            case "java/util/Iterator":
+                return java.util.Collections.emptyIterator();
+            case "java/util/Enumeration":
+                return java.util.Collections.emptyEnumeration();
+            case "java/lang/Iterable", "java/util/Collection", "java/util/List":
+                return new java.util.ArrayList<>();
+            case "java/util/Set":
+                return new java.util.LinkedHashSet<>();
+            case "java/util/Map":
+                return new java.util.LinkedHashMap<>();
+            case "java/util/Optional":
+                return java.util.Optional.empty();
+            case "java/util/stream/Stream":
+                return java.util.stream.Stream.empty();
+            default:
+                return null;
+        }
+    }
+
+    /**
      * The value a blocked or unavailable call returns: zero for primitives; for object types a
      * {@link PhantomObject} when the type itself is off-limits (so chained calls keep being
      * reported), otherwise null.
@@ -730,8 +883,12 @@ public final class InvocationRouter {
             return Values.zero(type);
         }
         String name = type.getInternalName();
-        boolean usable = vm.classes.contains(name) || (vm.host.findClass(name) != null && vm.policy.knowsClass(name));
-        return usable ? null : new PhantomObject(name);
+        return usable(name) ? null : new PhantomObject(name);
+    }
+
+    /** True if values of this class can be real: the sample's own, or a JDK class policy knows. */
+    private boolean usable(String name) {
+        return vm.classes.contains(name) || (vm.host.findClass(name) != null && vm.policy.knowsClass(name));
     }
 
     private Object applyHook(Hooks.Hook hook, String id, Type returnType) {

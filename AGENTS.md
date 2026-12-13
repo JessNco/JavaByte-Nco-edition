@@ -50,7 +50,7 @@ Everything here also works for a person; it is just written as a procedure.
    | Event `lifecycle.silent-loop` or outcome `silent-loop` | Look at its `location` and `stack`: usually a wait on something that failed earlier (check the `gap` events before it). If the sample was only computing, raise `limits.maxSilentInstructions` |
    | An environment check stops the sample early | Add a `hooks` entry forcing the check's result |
    | Outcome `no-entry-point` | Use `type: method` with a class from `mainCandidates`, or `type: clinit-sweep` |
-   | `gap.missing-class` for a library | Add the library jar to `classpath` |
+   | `gap.missing-class` for a library | Add the library jar to `classpath`. Until then every use of the class is a placeholder (`policy.phantom-call`), and what the sample does next may not be what it does with the library |
    | `native.call` events and little else | The logic is in native code. For a 64-bit Windows DLL, rerun with the `native-bridge` plugin (docs/NATIVE.md); otherwise report the library details from `native.load-library` |
    | `thread.stopped` with "would block forever", or outcome `blocked` | That thread was waiting for something no other thread provides, often a network reply; supply it |
    | A value in an event ends in `...(N chars)` or `...(N bytes)` | Raise `trace.previewLength` |
@@ -160,10 +160,18 @@ Useful single events:
   by the simulation.
 - `crypto.provider-change`: `provider`, `operation`, `key`. The sample tried to change a
   security provider; it changed only its own private copy.
+- `policy.phantom-call`: `method`. A call on a placeholder: an object of a class that is
+  missing (`gap.missing-class`) or that policy does not allow. It was answered with zero, null
+  or another placeholder; an array result is never null, and holds one placeholder element
+  when the element's class is missing too (a missing enum's `values()`), so a loop over it
+  runs once; a `List`, `Map`, `Iterator` or `Optional` result is empty. In the sample's own
+  output a placeholder prints as `pkg.Type@hash`. Every constant of a missing enum is ordinal 0, so which branch of a `switch` runs
+  is the emulator's choice. The class literal of a missing class is a class object with the
+  right name and no members.
 - `class.absent`: `class`, `handledBy`. A class that is neither in the sample nor on the
-  class path was referenced by code that catches `NoClassDefFoundError`, and got that error,
-  as on a real JVM. Usually a library testing for an optional dependency (SLF4J 1.7 and its
-  binder). Not a gap; add the library to `classpath` only if you want the other branch run.
+  class path was referenced by code that catches `NoClassDefFoundError` (or `LinkageError`),
+  and got that error, as on a real JVM. Usually a library testing for an optional dependency
+  (SLF4J 1.7 and its binder). Not a gap; add the library to `classpath` only if you want the other branch run.
 - `class.service-loader`: `service`, `providers`. The sample (or a library in it) looked up a
   service with `ServiceLoader`; `providers` lists the classes named in the
   `META-INF/services` files of the sample and its class path, comma-separated, empty when

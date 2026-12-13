@@ -129,7 +129,7 @@ public final class HostBridge {
         } catch (IllegalArgumentException | IllegalAccessException e) {
             // Usually a guest stand-in (such as a class mirror) reaching an API that needs the
             // real type. Report it as a gap rather than crash: the analyst can add a stub.
-            return vm.router.gap(owner + '.' + name + desc + " not callable: " + e.getMessage(), desc);
+            return vm.router.uncallable(owner + '.' + name + desc + " not callable: " + e.getMessage(), desc);
         } finally {
             vm.exitHostCall();
         }

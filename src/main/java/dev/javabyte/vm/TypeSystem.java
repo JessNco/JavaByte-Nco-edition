@@ -45,6 +45,7 @@ public final class TypeSystem {
      * see {@link #modelAbsentClass}.
      */
     private final java.util.Map<String, GuestClass> absentClasses = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, GuestClass> missingClasses = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Hash codes handed out by {@link #identityHash}, so each object keeps its own. */
     private final java.util.Map<Object, Integer> identityHashes = new java.util.IdentityHashMap<>();
@@ -100,6 +101,15 @@ public final class TypeSystem {
      */
     public void modelAbsentClass(String name, String superName, String outerName, int innerAccess) {
         absentClasses.computeIfAbsent(name, unused -> GuestClass.absentJdkClass(vm.classes, name, superName, outerName, innerAccess));
+    }
+
+    /**
+     * The class object for a class that is nowhere ({@link GuestClass#missing}): one per name,
+     * so that two literals of the same missing class are the same object, as two literals of
+     * any class are.
+     */
+    public GuestClass missingClassMirror(String internalName) {
+        return missingClasses.computeIfAbsent(internalName, name -> GuestClass.missing(vm.classes, name));
     }
 
     /**
@@ -429,6 +439,17 @@ public final class TypeSystem {
             default:
                 return primitiveClass(type);
         }
+    }
+
+    /**
+     * The class object for a type that a member of a class names: a return type, a parameter, a
+     * field's type, an interface. As {@link #classMirror}, but never null: a class that is
+     * nowhere gets its {@link #missingClassMirror}, so that a sample which lists its own
+     * methods can print and compare the types of all of them.
+     */
+    public Object typeMirror(Type type) {
+        Object mirror = classMirror(type);
+        return mirror != null ? mirror : missingClassMirror(type.getInternalName());
     }
 
     /** Erases a class mirror to a real class, for JDK APIs that need one (method types, arrays). */

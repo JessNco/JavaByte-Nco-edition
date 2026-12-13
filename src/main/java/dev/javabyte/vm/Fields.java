@@ -42,9 +42,10 @@ public final class Fields {
             return stubbed.get();
         }
         if (vm.host.findClass(hostOwner) == null) {
-            // A class that is nowhere: the error, where the code is prepared for it.
-            vm.router.absentIfPreparedFor(hostOwner);
-        } else if (vm.policy.allows(hostOwner, name, null)) {
+            // A class that is nowhere, as for a call on it: not a decision of the policy.
+            return vm.router.missingStatic(hostOwner, name, desc);
+        }
+        if (vm.policy.allows(hostOwner, name, null)) {
             return vm.host.getStatic(hostOwner, name);
         }
         return vm.router.blocked(hostOwner, name, "()" + desc, "field");
@@ -52,6 +53,11 @@ public final class Fields {
 
     /** A write to a static field that no interpreted class declares: reported, never performed. */
     public void putHostStatic(String owner, String name, Object value) {
+        if (vm.host.findClass(hostOwner(owner)) == null) {
+            // A class that is nowhere, as for a read: not a decision of the policy.
+            vm.router.missingStaticWrite(hostOwner(owner), name, value);
+            return;
+        }
         // Writing a JDK static would change the analysis JVM itself, so it is never performed.
         vm.events.addOnce(owner + name, "policy", "blocked-field-write", "field", hostOwner(owner) + '.' + name,
                 "value", Values.describe(value));
@@ -84,7 +90,9 @@ public final class Fields {
             }
             return Values.zero(Type.getType(insn.desc));
         }
-        if (target instanceof PhantomObject) {
+        if (target instanceof PhantomObject || vm.host.findClass(hostOwner(insn.owner)) == null) {
+            // A placeholder, or a field the sample's class would inherit from a superclass
+            // that is nowhere: there is no such field to read, and the type's zero stands for it.
             return Values.zero(Type.getType(insn.desc));
         }
         return vm.host.getField(target, hostOwner(insn.owner), insn.name);
@@ -108,7 +116,7 @@ public final class Fields {
             }
             return;
         }
-        if (!(target instanceof PhantomObject)) {
+        if (!(target instanceof PhantomObject) && vm.host.findClass(hostOwner(insn.owner)) != null) {
             vm.host.putField(target, hostOwner(insn.owner), insn.name, value);
         }
     }

@@ -166,10 +166,12 @@ public final class Interpreter {
                             stack[sp - 1] = Arrays.newPrimitive(vm, ((IntInsnNode) insn).operand, (Integer) stack[sp - 1]);
                             break;
                         case ANEWARRAY:
+                            requireClass(method, pc, ((TypeInsnNode) insn).desc, true);
                             stack[sp - 1] = Arrays.newReference(vm, ((TypeInsnNode) insn).desc, (Integer) stack[sp - 1]);
                             break;
                         case MULTIANEWARRAY: {
                             MultiANewArrayInsnNode multi = (MultiANewArrayInsnNode) insn;
+                            requireClass(method, pc, multi.desc, true);
                             int[] dims = new int[multi.dims];
                             for (int i = multi.dims - 1; i >= 0; i--) {
                                 dims[i] = (Integer) stack[--sp];
@@ -431,14 +433,24 @@ public final class Interpreter {
                         case CHECKCAST: {
                             String type = ((TypeInsnNode) insn).desc;
                             Object value = stack[sp - 1];
-                            if (value != null && !vm.types.isInstance(value, type)) {
-                                throw vm.implicitExceptions.classCast(value, type);
+                            if (value != null) {
+                                // As a JVM, which does not look for the class to pass null on.
+                                requireClass(method, pc, type, false);
+                                if (!vm.types.isInstance(value, type)) {
+                                    throw vm.implicitExceptions.classCast(value, type);
+                                }
                             }
                             break;
                         }
                         case INSTANCEOF: {
                             Object value = stack[sp - 1];
-                            stack[sp - 1] = value != null && vm.types.isInstance(value, ((TypeInsnNode) insn).desc) ? 1 : 0;
+                            if (value == null) {
+                                stack[sp - 1] = 0;
+                            } else {
+                                String type = ((TypeInsnNode) insn).desc;
+                                requireClass(method, pc, type, false);
+                                stack[sp - 1] = vm.types.isInstance(value, type) ? 1 : 0;
+                            }
                             break;
                         }
                         case MONITORENTER: case MONITOREXIT: {
@@ -661,6 +673,61 @@ public final class Interpreter {
             method.aux[pc] = value;
         }
         return value;
+    }
+
+    /** Marks a type instruction whose class has been found: there is nothing more to check. */
+    private static final Object CLASS_PRESENT = new Object();
+
+    /**
+     * What a type instruction found when its class was nowhere, kept on the instruction so
+     * that a loop does not look for the class on every pass.
+     *
+     * @param name         internal name of the missing class
+     * @param classesAdded {@link dev.javabyte.model.ClassRepository#classesAdded} at the
+     *                     time; the class is looked for again once more have been added
+     * @param prepared     whether a handler for the class being absent covers the instruction
+     */
+    private record ClassAbsent(String name, int classesAdded, boolean prepared) {}
+
+    /**
+     * Before {@code instanceof}, {@code checkcast}, {@code anewarray} or
+     * {@code multianewarray}: if the class the instruction names is nowhere, the error where
+     * the code is prepared for that, otherwise a {@code gap.missing-class}, as for every other
+     * use of a missing class. A JVM resolves the class at these instructions too.
+     *
+     * @param type  the instruction's operand: an internal name or an array descriptor
+     * @param array true for the two instructions that make an array
+     */
+    private void requireClass(GuestMethod method, int pc, String type, boolean array) {
+        Object cached = method.aux[pc];
+        if (cached == CLASS_PRESENT) {
+            return;
+        }
+        if (cached instanceof ClassAbsent absent && absent.classesAdded() == vm.classes.classesAdded()) {
+            if (absent.prepared()) {
+                report(absent.name(), array); // throws
+            }
+            return; // reported the first time; a missing class is reported once
+        }
+        String name = type;
+        if (type.charAt(0) == '[') {
+            Type element = Type.getType(type).getElementType();
+            name = element.getSort() == Type.OBJECT ? element.getInternalName() : null;
+        }
+        if (name == null || vm.types.classMirror(Type.getObjectType(name)) != null) {
+            method.aux[pc] = CLASS_PRESENT;
+            return;
+        }
+        method.aux[pc] = new ClassAbsent(name, vm.classes.classesAdded(), vm.preparedForMissingClass() != null);
+        report(name, array);
+    }
+
+    private void report(String missing, boolean array) {
+        if (array) {
+            vm.router.missingArrayElement(missing);
+        } else {
+            vm.router.missingTypeCheck(missing);
+        }
     }
 
     /** Resolves a field instruction once; returns a {@link FieldRef} or {@link #HOST_FIELD}. */

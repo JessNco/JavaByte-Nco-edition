@@ -62,6 +62,9 @@ public final class GuestEnvironment {
     /**
      * Finishes setup once the sample's file name is known: derives default paths, fills in
      * properties and variables, and populates the virtual disk.
+     *
+     * @param sampleBytes the sample's file; null when the sample is a directory of classes,
+     *                    which is then a directory on the virtual disk for the caller to fill
      */
     public void initialise(String sampleFileName, byte[] sampleBytes) {
         EmulatorConfig.Environment config = vm.config.environment;
@@ -221,7 +224,11 @@ public final class GuestEnvironment {
             }
         }
         // The sample can find and read itself at its virtual location, as droppers do.
-        files.addFile(samplePath, sampleBytes);
+        if (sampleBytes != null) {
+            files.addFile(samplePath, sampleBytes);
+        } else {
+            files.addDirectory(samplePath);
+        }
     }
 
     private void put(String key, String value) {

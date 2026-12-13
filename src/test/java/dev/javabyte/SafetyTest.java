@@ -125,6 +125,27 @@ class SafetyTest {
                 dev.javabyte.env.SimSecureClassLoader.class));
     }
 
+    /**
+     * A real {@code JarURLConnection} opens a connection of its own to the archive's URL. The
+     * simulated one overrides every method that would, and the archive URL it hands out
+     * cannot be opened by JDK code.
+     */
+    @Test
+    void simulatedJarConnectionOverridesEveryMethod() throws Exception {
+        assertEquals(List.of(), notOverridden(java.net.JarURLConnection.class, dev.javabyte.env.SimJarConnection.class),
+                "an inherited JarURLConnection method would open the archive's real URL");
+        java.net.URL url = new java.net.URL("jar:file:/nowhere/at/all.jar!/entry.txt");
+        dev.javabyte.env.SimJarConnection connection = new dev.javabyte.env.SimJarConnection(url, new byte[] {1}, () -> {
+            throw new java.io.FileNotFoundException("not asked for in this test");
+        }, 0);
+        assertEquals("file:/nowhere/at/all.jar", connection.getJarFileURL().toExternalForm());
+        org.junit.jupiter.api.Assertions.assertThrows(java.net.ConnectException.class,
+                () -> connection.getJarFileURL().openConnection(), "the archive's URL must not be openable by JDK code");
+        connection.connect();
+        assertEquals(1, connection.getContentLength());
+        assertEquals("entry.txt", connection.getEntryName());
+    }
+
     @Test
     void simulatedProviderOverridesEveryMethod() {
         assertEquals(List.of(), notOverriddenIncludingProtected(java.security.Provider.class, dev.javabyte.env.SimProvider.class),

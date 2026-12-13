@@ -175,6 +175,14 @@ final class ReflectionStubs {
             if (!(ctx.arg(0) instanceof GuestClass guest)) {
                 return ctx.proceed();
             }
+            if (guest.isMissing()) {
+                // Nothing is known of the enum's constants, so none can be refused: as
+                // Missing.valueOf(name), a call on the missing class.
+                if (ctx.arg(1) == null) {
+                    throw ctx.raise(new NullPointerException("Name is null"));
+                }
+                return vm.router.missingEnumConstant(guest.name, ctx.stringArg(1));
+            }
             for (Object constant : enumConstants(vm, guest)) {
                 if (constant instanceof Enum<?> value && value.name().equals(ctx.stringArg(1))) {
                     return constant;
@@ -304,7 +312,8 @@ final class ReflectionStubs {
             case "getMethods", "getDeclaredMethods":
                 return listMethods(cls, ctx.name.equals("getDeclaredMethods"), false);
             case "getConstructor", "getDeclaredConstructor": {
-                GuestMethod constructor = cls.declared("<init>", '(' + parameterDescriptor(vm, (Object[]) ctx.arg(0)) + ")V");
+                String desc = '(' + parameterDescriptor(vm, (Object[]) ctx.arg(0)) + ")V";
+                GuestMethod constructor = cls.isMissing() ? cls.assumedConstructor(desc) : cls.declared("<init>", desc);
                 if (constructor == null) {
                     throw ctx.raise(new NoSuchMethodException(cls.dottedName() + ".<init>"));
                 }
@@ -506,6 +515,10 @@ final class ReflectionStubs {
     /** Serves a resource from the sample's own archive. Droppers keep their payloads there. */
     static Object resourceStream(VirtualMachine vm, String path) {
         byte[] data = vm.classes.resource(path);
+        if (data == null) {
+            // A directory is a resource too, where a place really has it.
+            data = SimLoaderSupport.directoryContent(vm, path);
+        }
         vm.events.addOnce("resource:" + path, "resource", "read", "name", path,
                 "found", data != null, "size", data == null ? null : data.length);
         return data == null ? null : new ByteArrayInputStream(data);

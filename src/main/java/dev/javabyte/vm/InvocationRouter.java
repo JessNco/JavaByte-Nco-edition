@@ -443,6 +443,10 @@ public final class InvocationRouter {
             return vm.host.invoke(owner, name, desc, receiver, args, special);
         }
         if (vm.host.findClass(owner) == null) {
+            if (receiver == null && name.equals("valueOf") && desc.equals("(Ljava/lang/String;)L" + owner + ';')
+                    && args.length == 1 && args[0] instanceof String constant) {
+                return missingEnumConstant(owner, constant);
+            }
             missingClass(owner);
             return phantomCall(owner, name, desc, null);
         }
@@ -706,6 +710,16 @@ public final class InvocationRouter {
         missingClass(element);
     }
 
+    /**
+     * A type test or cast ({@code instanceof}, {@code checkcast}) of a value against a class
+     * that is nowhere: the error where the code is prepared for it, otherwise the gap. The
+     * instruction then answers from what is known of the value, which for anything but a
+     * placeholder or an object of a class that names the missing one is "no".
+     */
+    void missingTypeCheck(String type) {
+        missingClass(type);
+    }
+
     /** Static fields of missing classes: what was first read, or last written, by owner and name. */
     private final java.util.Map<String, Object> missingStatics = new java.util.HashMap<>();
 
@@ -724,6 +738,21 @@ public final class InvocationRouter {
             missingStatics.put(key, placeholderResult("()" + desc, null));
         }
         return missingStatics.get(key);
+    }
+
+    /**
+     * A constant of an enum that is nowhere, asked for by name: {@code Missing.valueOf(name)} or
+     * {@code Enum.valueOf(Missing.class, name)}. Both are a call on the missing class and are
+     * reported as one, and both give the object that reading the constant's field gives
+     * ({@link #missingStatic}), so that a constant looked up by name is the constant.
+     *
+     * @param owner internal name of the missing class
+     */
+    public Object missingEnumConstant(String owner, String name) {
+        missingClass(owner);
+        String desc = "(Ljava/lang/String;)L" + owner + ';';
+        vm.events.addOnce(owner + "valueOf" + desc, "policy", "phantom-call", "method", owner + ".valueOf" + desc);
+        return missingStatic(owner, name, 'L' + owner + ';');
     }
 
     /** A write to a static field of a class that is nowhere: as {@link #missingStatic}, and kept. */

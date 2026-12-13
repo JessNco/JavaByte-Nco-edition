@@ -19,6 +19,7 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.ByteBuffer;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -62,7 +63,7 @@ final class ClassLoaderStubs {
         vm.env.appLoader.followJavaVersion(() -> SystemStubs.legacyJava(vm.env));
         vm.env.appLoader.followClassPath(() -> classPathUrls(vm));
         // Archives already mounted from URLClassLoader URLs, so each is read only once.
-        Set<String> mountedArchives = new HashSet<>();
+        Map<String, ClassRepository.Source> mountedArchives = new HashMap<>();
         BuiltinLoaders builtins = new BuiltinLoaders(vm);
         vm.stubs.onClass("java/lang/ClassLoader", ctx -> loaderOperation(vm, ctx, mountedArchives, builtins));
         // A real URLClassLoader fetches from its URLs whenever JDK code asks it for something,
@@ -266,7 +267,7 @@ final class ClassLoaderStubs {
      * Answers every {@code ClassLoader} method the guest calls, on any loader it holds: the
      * built-in ones, {@code URLClassLoader}s and the sample's own loaders.
      */
-    private static Object loaderOperation(VirtualMachine vm, CallContext ctx, Set<String> mountedArchives,
+    private static Object loaderOperation(VirtualMachine vm, CallContext ctx, Map<String, ClassRepository.Source> mountedArchives,
             BuiltinLoaders builtins) throws Exception {
         switch (ctx.name) {
             case "<init>":
@@ -300,12 +301,18 @@ final class ClassLoaderStubs {
             case "getResourceAsStream", "getSystemResourceAsStream":
                 mountIfUrlLoader(vm, ctx, mountedArchives);
                 return ReflectionStubs.resourceStream(vm, stripSlash(ctx.stringArg(0)));
-            case "getResource", "getSystemResource", "findResource":
+            case "getResource", "getSystemResource":
                 mountIfUrlLoader(vm, ctx, mountedArchives);
                 return ReflectionStubs.resourceUrl(vm, stripSlash(ctx.stringArg(0)));
-            case "getResources", "getSystemResources", "findResources":
+            case "getResources", "getSystemResources":
                 mountIfUrlLoader(vm, ctx, mountedArchives);
                 return Collections.enumeration(ReflectionStubs.resourceUrls(vm, stripSlash(ctx.stringArg(0))));
+            case "findResource": {
+                List<URL> own = ownResources(vm, ctx, mountedArchives, builtins);
+                return own.isEmpty() ? null : own.get(0);
+            }
+            case "findResources":
+                return Collections.enumeration(ownResources(vm, ctx, mountedArchives, builtins));
             case "getURLs":
                 return ctx.receiver instanceof URLClassLoader ? ctx.proceed() : new URL[0];
             case "addURL":
@@ -386,7 +393,7 @@ final class ClassLoaderStubs {
      * loader's own {@code findClass} if the sample overrides it, then any archives a
      * {@code URLClassLoader} points at, then the JDK.
      */
-    private static Object load(VirtualMachine vm, CallContext ctx, Set<String> mountedArchives) throws Exception {
+    private static Object load(VirtualMachine vm, CallContext ctx, Map<String, ClassRepository.Source> mountedArchives) throws Exception {
         String name = ctx.stringArg(0);
         String internalName = name.replace('.', '/');
         GuestClass guest = vm.classes.find(internalName);
@@ -428,7 +435,7 @@ final class ClassLoaderStubs {
      * as a class lookup does: a sample that drops a jar and asks its loader for a resource in
      * it, before loading any class from it, must find it.
      */
-    private static void mountIfUrlLoader(VirtualMachine vm, CallContext ctx, Set<String> mountedArchives) {
+    private static void mountIfUrlLoader(VirtualMachine vm, CallContext ctx, Map<String, ClassRepository.Source> mountedArchives) {
         if (ctx.receiver instanceof SimURLClassLoader urlLoader) {
             mountArchives(vm, urlLoader, mountedArchives);
         }
@@ -439,31 +446,102 @@ final class ClassLoaderStubs {
      * simulated network. The built-in loaders' own path is not read: it is the sample itself,
      * already loaded, and extension jars that exist only as names.
      */
-    private static void mountArchives(VirtualMachine vm, SimURLClassLoader loader, Set<String> mounted) {
+    private static void mountArchives(VirtualMachine vm, SimURLClassLoader loader, Map<String, ClassRepository.Source> mounted) {
         for (URL url : loader.guestURLs()) {
-            if (!mounted.add(url.toExternalForm())) {
+            if (mounted.containsKey(url.toExternalForm())) {
                 continue;
             }
             byte[] archive = null;
+            ClassRepository.Source place = null;
             try {
                 if (url.getProtocol().equals("file")) {
                     archive = vm.env.files.read(FileStubs.pathFromFileUrl(url.getPath(), vm.env.windows));
                 } else if (url.getProtocol().startsWith("http")) {
                     archive = vm.env.network.http("GET", url.toExternalForm(), Map.of(), new byte[0]).body();
                 }
-                // The same bytes under another URL are the same archive: unpacking them again
-                // would keep a second copy of every entry, as often as the sample cares to ask.
-                if (archive != null && archive.length > 0 && mounted.add("sha256:" + VirtualMachine.sha256(archive))) {
-                    vm.classes.addArchive(archive, "URLClassLoader:" + url,
-                            new ClassRepository.Source(ClassRepository.SourceKind.URL, url.toExternalForm()));
-                    vm.artifacts.save("loaded-archives", VirtualMachine.sha256(archive).substring(0, 16) + ".jar", archive);
+                if (archive != null && archive.length > 0) {
+                    // The same bytes under another URL are the same archive: unpacking them again
+                    // would keep a second copy of every entry, as often as the sample cares to ask.
+                    String digest = "sha256:" + VirtualMachine.sha256(archive);
+                    place = mounted.get(digest);
+                    if (place == null) {
+                        place = new ClassRepository.Source(ClassRepository.SourceKind.URL, url.toExternalForm());
+                        mounted.put(digest, place);
+                        vm.classes.addArchive(archive, "URLClassLoader:" + url, place);
+                        vm.artifacts.save("loaded-archives", VirtualMachine.sha256(archive).substring(0, 16) + ".jar", archive);
+                    }
                 }
             } catch (IOException e) {
                 archive = null;
             }
+            // Which place a URL's archive is, or null for a URL that had none: a loader finds
+            // by itself only what its own URLs hold (see ownResources).
+            mounted.put(url.toExternalForm(), place);
             vm.events.add("class", "load-archive", "url", url.toExternalForm(),
                     "found", archive != null && archive.length > 0,
                     "sha256", archive == null || archive.length == 0 ? null : VirtualMachine.sha256(archive));
+        }
+    }
+
+    /**
+     * {@code findResource} and {@code findResources}: what a loader finds by itself, without
+     * asking its parent. The application loader finds what is on the class path (the sample
+     * and the entries of {@code classpath}). A {@code URLClassLoader} the sample made finds
+     * only what its own URLs hold: the archives read from them, and files under a URL that is
+     * a directory of the virtual disk. Every other loader, the application loader's parent and
+     * a loader class of the sample's own that does not override the method, finds nothing, as
+     * {@code ClassLoader.findResource} does. {@code getResource} goes on answering from every
+     * place, since it asks the parents too.
+     */
+    private static List<URL> ownResources(VirtualMachine vm, CallContext ctx, Map<String, ClassRepository.Source> mounted,
+            BuiltinLoaders builtins) {
+        String path = stripSlash(ctx.stringArg(0));
+        List<URL> found;
+        if (ctx.receiver == vm.env.appLoader) {
+            found = SimLoaderSupport.resourceUrls(vm, path, place -> place.kind() != ClassRepository.SourceKind.URL);
+        } else if (ctx.receiver instanceof SimURLClassLoader urlLoader && !builtins.isBuiltin(urlLoader)) {
+            mountArchives(vm, urlLoader, mounted);
+            Set<ClassRepository.Source> own = new HashSet<>();
+            found = new java.util.ArrayList<>();
+            for (URL url : urlLoader.guestURLs()) {
+                ClassRepository.Source place = mounted.get(url.toExternalForm());
+                if (place != null) {
+                    own.add(place);
+                } else if (url.getProtocol().equals("file")) {
+                    addFromDirectory(vm, url, path, found);
+                }
+            }
+            found.addAll(0, SimLoaderSupport.resourceUrls(vm, path, own::contains));
+        } else if (ctx.receiver instanceof dev.javabyte.env.SimulatedLoader) {
+            found = List.of();
+        } else {
+            // Not a loader the emulator made (a placeholder, say): nothing is known of its path.
+            found = SimLoaderSupport.resourceUrls(vm, path);
+        }
+        vm.events.addOnce("resource-find:" + vm.types.nameOf(ctx.receiver) + ':' + path, "resource", "locate",
+                "name", path, "found", !found.isEmpty(), "loader", vm.types.nameOf(ctx.receiver));
+        return found;
+    }
+
+    /** Adds the URL of {@code path} under a loader URL that is a directory of the virtual disk, if it is there. */
+    private static void addFromDirectory(VirtualMachine vm, URL directory, String path, List<URL> found) {
+        String at = FileStubs.pathFromFileUrl(directory.getPath(), vm.env.windows);
+        if (!vm.env.files.isDirectory(at)) {
+            return;
+        }
+        for (String part : path.split("/")) {
+            if (!part.isEmpty()) {
+                at = vm.env.files.join(at, part);
+            }
+        }
+        if (vm.env.files.node(at) != null) {
+            try {
+                URL url = SimLoaderSupport.fileUrl(vm, at);
+                found.add(path.endsWith("/") || !url.getPath().endsWith("/") ? url
+                        : new URL(url, url.getPath().substring(0, url.getPath().length() - 1)));
+            } catch (java.net.MalformedURLException unrepresentable) {
+                // A path that cannot be written as a URL names nothing the sample could open.
+            }
         }
     }
 }

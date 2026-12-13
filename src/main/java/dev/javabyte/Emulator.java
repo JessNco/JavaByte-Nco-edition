@@ -125,7 +125,13 @@ public final class Emulator {
                         new ClassRepository.Source(directory ? ClassRepository.SourceKind.DIRECTORY : ClassRepository.SourceKind.ARCHIVE, name));
                 besideSample.put(name, extraPath);
             }
-            vm.env.initialise(samplePath.getFileName().toString(), sampleBytes);
+            boolean sampleDirectory = Files.isDirectory(samplePath);
+            vm.env.initialise(samplePath.getFileName().toString(), sampleDirectory ? null : sampleBytes);
+            if (sampleDirectory) {
+                // A directory of classes is a directory on the virtual disk, with its files in
+                // it, as a class-path directory is: a real loader names them by file: URLs.
+                mountDirectory(vm.env.files, vm.env.samplePath(), samplePath);
+            }
             for (Map.Entry<String, Path> entry : besideSample.entrySet()) {
                 mountBesideSample(vm, entry.getKey(), entry.getValue());
             }
@@ -302,14 +308,23 @@ public final class Emulator {
             disk.addFile(place, Files.readAllBytes(entry));
             return;
         }
+        mountDirectory(disk, place, entry);
+    }
+
+    /** Puts a directory of the analysis machine, with everything in it, at a place on the virtual disk. */
+    private static void mountDirectory(dev.javabyte.env.VirtualFileSystem disk, String place, Path directory) throws IOException {
         disk.addDirectory(place);
-        try (Stream<Path> files = Files.walk(entry)) {
-            for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile).sorted()::iterator) {
+        try (Stream<Path> files = Files.walk(directory)) {
+            for (Path file : (Iterable<Path>) files.filter(found -> !found.equals(directory)).sorted()::iterator) {
                 String at = place;
-                for (Path part : entry.relativize(file)) {
+                for (Path part : directory.relativize(file)) {
                     at = disk.join(at, part.toString());
                 }
-                disk.addFile(at, Files.readAllBytes(file));
+                if (Files.isDirectory(file)) {
+                    disk.addDirectory(at);
+                } else if (Files.isRegularFile(file)) {
+                    disk.addFile(at, Files.readAllBytes(file));
+                }
             }
         }
     }
@@ -323,9 +338,20 @@ public final class Emulator {
             ClassRepository.Source source) throws IOException {
         if (Files.isDirectory(path)) {
             Manifest manifest = null;
+            if (source.kind() == ClassRepository.SourceKind.SAMPLE) {
+                repository.sampleIsDirectory();
+            }
             try (Stream<Path> files = Files.walk(path)) {
-                for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile).sorted()::iterator) {
+                for (Path file : (Iterable<Path>) files.filter(found -> !found.equals(path)).sorted()::iterator) {
                     String relative = path.relativize(file).toString().replace('\\', '/');
+                    if (Files.isDirectory(file)) {
+                        // A loader finds a directory as a resource too (getResource("assets/")).
+                        repository.addDirectory(relative, source);
+                        continue;
+                    }
+                    if (!Files.isRegularFile(file)) {
+                        continue;
+                    }
                     byte[] data = Files.readAllBytes(file);
                     if (relative.endsWith(".class")) {
                         repository.addClassBytes(relative.substring(0, relative.length() - ".class".length()), data, origin);

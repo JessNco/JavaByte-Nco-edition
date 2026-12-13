@@ -174,6 +174,43 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- The eight findings the audit of 13 December left for later (they are gone from
+  `docs/GAPS.md`):
+  - The connection of a `jar:` URL is a `java.net.JarURLConnection`, so the usual way to find
+    or open the running jar, `((JarURLConnection) url.openConnection()).getJarFile()`, works
+    where the cast threw `ClassCastException`. `getManifest`, `getJarEntry`, the attributes
+    and the whole-archive form `jar:...!/` work too. The archive is opened from the virtual
+    disk, or, if the sample has deleted its file, from what was loaded from it; the
+    connection never opens the archive's own URL. A `jar:` URL whose archive is remote is
+    still not fetched (entry 12 of `docs/GAPS.md`, narrowed to that).
+  - A sample given as a directory of classes is a directory on the virtual disk and its
+    resources have `file:` URLs, as on a JVM started with `-cp directory`. They were `jar:`
+    URLs into the directory, and the directory was an empty file. Its code source ends in a
+    slash, and `File.toURI()` of any directory does, as the JDK's.
+  - A directory is found as a resource (`getResource("assets/")`, with or without the
+    slash) where the place really has it: a jar that holds an entry for the directory, a
+    directory of classes. In a jar it reads as nothing; in a directory, and through any
+    `file:` URL that names a directory, as the names in it, one to a line.
+  - `findResource` and `findResources` answer from the loader's own places only: a
+    `URLClassLoader` the sample made from its own URLs, the application loader from the
+    class path, any other loader nothing. `getResource` still asks everywhere. The
+    `resource.locate` event of a `find` names the `loader`.
+  - `instanceof`, `checkcast`, `new Foo[n]` and `new Foo[n][m]` on a missing class record
+    `gap.missing-class`, and code that catches `NoClassDefFoundError` around them gets the
+    error (`class.absent`), as for every other reference. As on a JVM, a test or cast of
+    `null` does not look for the class. The answer is kept on the instruction until more
+    classes are defined, so a loop does not repeat the search.
+  - A value written to a field inherited from a missing superclass is read back; the field
+    always read as zero.
+  - `Enum.valueOf(Missing.class, name)` is the call `Missing.valueOf(name)` is
+    (`gap.missing-class`, `policy.phantom-call`) where it threw `IllegalArgumentException`,
+    and both give the object that reading the constant gives.
+  - A constructor looked up on the class object of a missing class (`getConstructor`,
+    `getDeclaredConstructor`) is found, and making an instance through it gives a placeholder
+    by the missing-class rule, as `newInstance()` on the class object does. It threw
+    `NoSuchMethodException`.
+
+  Scenario `missing-class-uses`; `ResourcePlacesTest`, whose expected lines are a real JVM's.
 - An exception's causes and suppressed exceptions get a trace the sample may read, as its top
   already did. They kept the analysis JVM's own: the emulator's frames, the reflection
   machinery, and the module version of the real JDK (`21.0.x` beside an advertised `1.8.0`).

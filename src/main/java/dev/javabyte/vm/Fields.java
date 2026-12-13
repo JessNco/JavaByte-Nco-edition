@@ -92,8 +92,11 @@ public final class Fields {
         }
         if (target instanceof PhantomObject || vm.host.findClass(hostOwner(insn.owner)) == null) {
             // A placeholder, or a field the sample's class would inherit from a superclass
-            // that is nowhere: there is no such field to read, and the type's zero stands for it.
-            return Values.zero(Type.getType(insn.desc));
+            // that is nowhere. The sample's own object keeps what was written to such a field;
+            // until then, and for a placeholder, the type's zero stands for it.
+            InstanceState state = vm.stateOf(target);
+            Object zero = Values.zero(Type.getType(insn.desc));
+            return state == null ? zero : state.unplaced(insn.name + ':' + insn.desc, zero);
         }
         return vm.host.getField(target, hostOwner(insn.owner), insn.name);
     }
@@ -118,6 +121,13 @@ public final class Fields {
         }
         if (!(target instanceof PhantomObject) && vm.host.findClass(hostOwner(insn.owner)) != null) {
             vm.host.putField(target, hostOwner(insn.owner), insn.name, value);
+            return;
+        }
+        // A field inherited from a superclass that is nowhere has no slot; the object keeps
+        // the value, so that the sample reads back what it wrote.
+        InstanceState state = vm.stateOf(target);
+        if (state != null) {
+            state.putUnplaced(insn.name + ':' + insn.desc, value);
         }
     }
 

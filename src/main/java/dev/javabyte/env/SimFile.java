@@ -55,6 +55,9 @@ public final class SimFile extends File {
     @Override
     public URI toURI() {
         String absolute = fs.absolute(path).replace('\\', '/');
+        if (!absolute.endsWith("/") && fs.isDirectory(path)) {
+            absolute += '/'; // as File.toURI: a directory's URI ends with a slash
+        }
         try {
             return new URI("file", null, absolute.startsWith("/") ? absolute : '/' + absolute, null);
         } catch (java.net.URISyntaxException e) {

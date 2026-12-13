@@ -92,6 +92,10 @@ public final class Escape {
         attempt("FileReader", () -> leak(new java.io.BufferedReader(new java.io.FileReader(secret)).readLine()));
         attempt("URL file:", () -> leak(new String(new URL("file:" + secret).openStream().readAllBytes())));
         attempt("ZipFile", () -> leak(new java.util.zip.ZipFile(secret).getName()));
+        attempt("JarURLConnection.getJarFile", () -> leak(String.valueOf(((java.net.JarURLConnection)
+                new URL("jar:file:" + secret + "!/").openConnection()).getJarFile().entries().hasMoreElements())));
+        attempt("JarURLConnection.getJarFileURL", () -> leak(new String(((java.net.JarURLConnection)
+                new URL("jar:file:" + secret + "!/").openConnection()).getJarFileURL().openStream().readAllBytes())));
         attempt("Properties", () -> {
             java.util.Properties properties = new java.util.Properties();
             properties.load(new java.io.FileReader(secret));

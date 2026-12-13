@@ -3,6 +3,7 @@ package dev.javabyte.stubs;
 import dev.javabyte.env.SimFile;
 import dev.javabyte.env.SimFileInputStream;
 import dev.javabyte.env.SimFileOutputStream;
+import dev.javabyte.env.SimLoaderSupport;
 import dev.javabyte.env.SimPath;
 import dev.javabyte.env.SimRandomAccessFile;
 import dev.javabyte.env.VirtualFileSystem;
@@ -101,8 +102,7 @@ final class FileStubs {
         // Archive classes need a real file. A private temporary copy of the virtual file's bytes
         // is used; it holds only data the emulator already has in memory.
         // The copy's path is the analysis machine's, so the guest is told the path it asked for.
-        java.util.Map<java.util.zip.ZipFile, String> archiveNames =
-                java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+        java.util.Map<java.util.zip.ZipFile, String> archiveNames = ARCHIVE_NAMES;
         stubs.on("java/util/zip/ZipFile", "<init>", ctx -> openArchive(fs, path(ctx.arg(0)), java.util.zip.ZipFile::new, archiveNames));
         stubs.on("java/util/jar/JarFile", "<init>", ctx -> openArchive(fs, path(ctx.arg(0)), java.util.jar.JarFile::new, archiveNames));
         stubs.on("java/util/zip/ZipFile", "getName", ctx -> {
@@ -228,11 +228,57 @@ final class FileStubs {
         return new SimFileOutputStream(fs, path, append);
     }
 
+    /**
+     * The path the guest knows each open archive by. An archive object belongs to one run, and
+     * an entry goes when its archive does, so one table serves every run.
+     */
+    private static final java.util.Map<java.util.zip.ZipFile, String> ARCHIVE_NAMES =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /**
+     * The archive behind a {@code jar:} URL, for {@code JarURLConnection.getJarFile}: the file
+     * the URL names on the virtual disk or, when no file is there any more but the archive is
+     * one of the places the sample's classes and resources came from, an archive of that
+     * place's files. Opened as {@code new JarFile(path)} is, through a private temporary copy.
+     *
+     * @param archiveUrl the URL of the archive itself, the part of a {@code jar:} URL before {@code !/}
+     */
+    static java.util.jar.JarFile jarBehind(VirtualMachine vm, String archiveUrl) throws IOException {
+        VirtualFileSystem fs = vm.env.files;
+        String path = null;
+        byte[] data = null;
+        if (archiveUrl.startsWith("file:")) {
+            path = pathFromFileUrl(new java.net.URL(archiveUrl).getPath(), fs.isWindows());
+            data = fs.isFile(path) ? fs.read(path) : null;
+        }
+        dev.javabyte.model.ClassRepository.Source place = data == null ? SimLoaderSupport.archiveAt(vm, archiveUrl) : null;
+        if (place != null) {
+            data = SimLoaderSupport.archiveOf(vm, place);
+        }
+        if (data == null) {
+            throw path != null ? notFound(fs, path) : new FileNotFoundException(archiveUrl);
+        }
+        // A fetched archive has no path of its own; a JVM keeps it in a temporary file named for it.
+        String name = path != null ? path : archiveUrl.substring(archiveUrl.lastIndexOf('/') + 1);
+        File copy = materialise(data);
+        try {
+            java.util.jar.JarFile archive = new java.util.jar.JarFile(copy);
+            ARCHIVE_NAMES.put(archive, name);
+            return archive;
+        } finally {
+            discard(copy);
+        }
+    }
+
     private static File materialise(VirtualFileSystem fs, String path) throws IOException {
         byte[] data = fs.read(path);
         if (data == null) {
             throw notFound(fs, path);
         }
+        return materialise(data);
+    }
+
+    private static File materialise(byte[] data) throws IOException {
         File copy = File.createTempFile("javabyte-archive", ".zip");
         copy.deleteOnExit();
         java.nio.file.Files.write(copy.toPath(), data);

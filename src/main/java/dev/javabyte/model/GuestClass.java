@@ -119,6 +119,36 @@ public final class GuestClass {
         return new GuestClass(repository, node, writer.toByteArray(), MISSING_CLASS);
     }
 
+    /** Constructors a sample looked up on a missing class, by descriptor; see {@link #assumedConstructor}. */
+    private final Map<String, GuestMethod> assumedConstructors = new java.util.HashMap<>();
+
+    /**
+     * For the class object of a missing class, the constructor with these parameters. Which
+     * constructors the class has is not known, and on the machine the sample was written for
+     * the one it asks for is there, so every one it asks for is assumed to exist. It is only
+     * a handle: making an instance through it gives a placeholder object by the missing-class
+     * rule, as {@code new} on the class does, and its body is never run. It is not among the
+     * class's listed members, which stay empty.
+     *
+     * @param desc the constructor's descriptor, {@code (...)V}
+     * @return null unless this is the class object of a missing class
+     */
+    public GuestMethod assumedConstructor(String desc) {
+        if (!isMissing()) {
+            return null;
+        }
+        return assumedConstructors.computeIfAbsent(desc, wanted -> {
+            MethodNode constructor = new MethodNode(Opcodes.ACC_PUBLIC, "<init>", wanted, null, null);
+            constructor.visitInsn(Opcodes.RETURN);
+            return new GuestMethod(this, constructor);
+        });
+    }
+
+    /** True for a class object made by {@link #missing}: the class itself is nowhere. */
+    public boolean isMissing() {
+        return MISSING_CLASS.equals(origin);
+    }
+
     /** True for a class object made by {@link #absentJdkClass}: a JDK class, not the sample's. */
     public boolean isAbsentJdkClass() {
         return ABSENT_JDK_CLASS.equals(origin);

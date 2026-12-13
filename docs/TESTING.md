@@ -28,7 +28,7 @@ of reported behaviour do need stated expectations; those are written as data, no
 mvn verify
 ```
 
-That runs everything that needs no malware and no Python: about 260 tests in a couple of minutes.
+That runs everything that needs no malware and no Python: about 275 tests in a couple of minutes.
 It also writes a coverage report to `target/site/jacoco/index.html`.
 
 | To run | Command |
@@ -53,7 +53,7 @@ and CI fails if the committed copy drifts from what the tool produces.
 | --- | --- | --- |
 | `DifferentialTest` | 6 | Language features, the JDK boundary, threads, stack-trace-keyed decryption, reflection, method handles, proxies and executors, and `clone()` and the atomic field updaters print exactly what a real JVM prints, with no gap events |
 | `BytecodeTest` | 7 | Bytecode the Java compiler never emits: every stack-shuffling form, JSR/RET, wide instructions, obfuscator-style `invokedynamic`, arrays cloned through `Object.clone` as Kotlin and shrinkers write it; and that unverifiable code becomes a `VerifyError` |
-| `SimulatedCorpusTest` | 55 | Malware, limit and limitation scenarios (below) |
+| `SimulatedCorpusTest` | 56 | Malware, limit and limitation scenarios (below) |
 | `LoaderTest` | 9 | Second stages are followed from `URLClassLoader` (network and file), `Lookup.defineClass` and `Unsafe.defineClass`; decoy archive entries, missing manifests, bare class files and directories |
 | `BehaviourTest` | 7 | `defineClass` routes, lazy loading through the sample's loader, hooks, file fixtures |
 | `ContractTest` | 19 | Config loading, overrides and every validation error; each command and exit code, `disasm`, `validate` and `schema` included; report fields; that identical runs give identical reports |
@@ -63,6 +63,7 @@ and CI fails if the committed copy drifts from what the tool produces.
 | `FuzzTest` | 5 | About 1,350 mutated inputs by default: corrupted class files, invalid instruction streams, damaged archives, and corrupted class files given to the disassembler. None may end as `internal-error`, throw, or overrun its limits |
 | `ModernJdkTest` | 8 | Java 21 thread builders run their threads on the scheduler; the default socket factory and the trust manager factory reach the simulated network; key derivations, hashes and MACs are recorded with their inputs; a loop of hashes cannot push keys out of the report; `trace.previewLength` |
 | `ServiceLookupTest` | 4 | A `ServiceLoader` lookup finds the providers of every jar on the class path, each from its own service file, the sample's first; `getResources` lists a resource once per place and each URL opens its own place's copy; two jars with one file name and a class-path directory are told apart, and a URL into a jar without the entry finds nothing; an archive that repeats one entry name 200,000 times loads at once |
+| `ResourcePlacesTest` | 4 | The `ResourceShapes` fixture prints what a real JVM prints, with the simulated machine's paths: the connection of a `jar:` URL is a `JarURLConnection` that gives the entry, the manifest and the archive (also after the sample deleted its file); a sample given as a directory has `file:` URLs and a code source ending in a slash; a directory is a resource where the jar has an entry for it or the place is a directory, and not otherwise; a loader the sample made finds by itself only what its own jar holds |
 | `EscapeTest` | 1 | About a hundred escape attempts leave no file, process, thread or connection on the real machine |
 | `TypeConfusionTest` | 6 | Generated classes whose calls and field instructions name one class with another object underneath (the Java compiler never writes these), a static JDK method reached through a simulated object, and a stream filter meant to switch the deserialization guard off. Each must leave the real JVM and disk untouched |
 | `HostCallbackTest` | 8 | Runs the `HostCallbacks` fixture against a local listener. It checks URLs in collections, providers and loaders handed to JDK code, reverse lookups and the loader hierarchy for Java 8 and 17 profiles. Its provider-route test scans `java.base` for allow-listed methods returning a `Provider` and fails on any that has no stub |
@@ -77,7 +78,7 @@ and CI fails if the committed copy drifts from what the tool produces.
 | `nativebridge/NativeBridgeProtocolTest` | 8 | The Java side of the native bridge protocol, without Python: every callback gets exactly one answer, whatever it does |
 | `cli/InspectionTest` | 3 | `inspect` reads a sample with the same code as `run`, so the two agree |
 | `cli/HostLookupBackstopTest` | 2 | In a separate JVM: once the backstop is set, no host name reaches the system resolver, while `localhost` and address literals still work |
-| `SafetyTest` | 14 | Simulated classes override every method of the JDK class they replace; dangerous classes are not on the allow-list |
+| `SafetyTest` | 15 | Simulated classes override every method of the JDK class they replace; dangerous classes are not on the allow-list |
 | `NativeTest` | 5 | Native library description, plugin handlers, load failures |
 | `NativeBridgeTest` | 3 | A test DLL runs in the CPU emulator and calls back into Java. Needs `JAVABYTE_BRIDGE_PYTHON` |
 | `RealCorpusTest` | 10 | Nine MalwareBazaar samples behave as recorded. Needs `JAVABYTE_SAMPLES` |
@@ -156,6 +157,7 @@ wrong.
 | `missing-class-expected` | A library that tests for an optional class by catching `NoClassDefFoundError`, as SLF4J 1.7 looks for its binder, gets the error and falls back; code that only catches `Throwable` still gets the placeholder |
 | `missing-game-enum` | A mod that loops over a missing game enum's `values()`, keeps them in a static table and switches on one gets one placeholder constant instead of `null`, and reaches its payload; a walk from that constant to its neighbours ends; reading a constant is a gap, not a policy block |
 | `missing-class-literal` | A module constructor that uses a missing game class's literal (to key a map, to read its name) gets a class object with the name and no members, the same object each time, and the mod reaches its payload; code that catches `NoClassDefFoundError` around the literal gets the error |
+| `missing-class-uses` | Uses of a missing class that are no call on it are each reported and the sample reaches its payload: a type test, a cast, a new array (one and two dimensions), fields inherited from a missing superclass (read back as written), `Enum.valueOf` on a missing enum (the constant itself), an instance from the class object and from a constructor looked up on it; code that catches `NoClassDefFoundError` around `instanceof` gets the error, and a test of `null` does not |
 | `desktop` | Screen capture, clipboard, dialogs and browser launch are blocked and reported |
 | `serialized-config` | Deserialization of a config; the filter stops a gadget class |
 | `file-operations` | Every common file API against the virtual disk |

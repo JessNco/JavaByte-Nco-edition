@@ -201,6 +201,32 @@ class RemoteJarTest {
         }
     }
 
+    /**
+     * A sample chooses how many addresses it asks for. One run makes only so many real
+     * downloads, so that "on" does not let it send requests from this computer without end.
+     */
+    @Test
+    void oneRunMakesOnlySoManyRealDownloads() throws Exception {
+        EmulatorConfig config = config("on");
+        EmulatorConfig.EntryPoint entry = new EmulatorConfig.EntryPoint();
+        List<Object> links = new ArrayList<>();
+        for (int i = 0; i < dev.javabyte.env.RemoteArchives.MAX_DOWNLOADS + 2; i++) {
+            // Private addresses: the helper refuses each without sending anything.
+            links.add("jar:http://10.0.0." + (i + 1) + "/inside.jar!/config.txt");
+        }
+        entry.args = links;
+        config.entryPoints.add(entry);
+        Report report = Fixtures.run(config);
+
+        assertTrue(report.hasOutcome("completed"), Fixtures.outcomes(report));
+        assertEquals(dev.javabyte.env.RemoteArchives.MAX_DOWNLOADS, Fixtures.events(report, "net", "real-download").size());
+        List<Event> refused = Fixtures.events(report, "net", "remote-jar");
+        assertEquals(2, refused.size(), refused.toString());
+        assertTrue(String.valueOf(refused.get(0).data().get("result")).startsWith("not fetched: this run has made "), refused.toString());
+        List<String> out = Fixtures.stdout(report);
+        assertEquals("another: java.net.ConnectException: Connection refused: connect", out.get(out.size() - 1));
+    }
+
     /** With the network set to offline nothing is downloaded, whatever the option says. */
     @Test
     void offlineNeverDownloads() throws Exception {

@@ -36,6 +36,13 @@ public final class RemoteArchives {
     private final Map<String, ClassRepository.Source> places = Collections.synchronizedMap(new HashMap<>());
     /** What the person answered when asked about an address, so that each is asked once. */
     private final Map<String, Boolean> answers = new HashMap<>();
+    /**
+     * How many downloads from real servers one run may make. A sample decides how many
+     * addresses it asks for and how often; without a limit, "on" would let it send requests
+     * from this computer to any server it likes for as long as the run lasts.
+     */
+    public static final int MAX_DOWNLOADS = 16;
+    private int downloads;
 
     public RemoteArchives(VirtualMachine vm) {
         this.vm = vm;
@@ -101,7 +108,7 @@ public final class RemoteArchives {
      * <p>Where the archive comes from when it is fetched: the configuration's own answer, if
      * {@code network.http} has a rule for the address (a simulated request, recorded as
      * {@code net.http}); otherwise the real server, through {@link RemoteFetch} (recorded as
-     * {@code net.real-download}). With {@code network.mode: offline} nothing is downloaded
+     * {@code net.real-download}), at most {@link #MAX_DOWNLOADS} times in one run. With {@code network.mode: offline} nothing is downloaded
      * and the connection fails as every other does.
      *
      * @param archiveUrl the archive's own address, the part of the link before {@code !/}
@@ -113,7 +120,10 @@ public final class RemoteArchives {
             return known;
         }
         boolean simulated = vm.env.network.isOffline() || vm.env.network.hasHttpRule(archiveUrl);
-        String refusal = refusal(archiveUrl, simulated);
+        // Checked before anybody is asked: a yes could not be acted on.
+        String refusal = !simulated && downloads >= MAX_DOWNLOADS && !"off".equals(vm.config.network.remoteJars)
+                ? "this run has made " + MAX_DOWNLOADS + " real downloads, the most one run may"
+                : refusal(archiveUrl, simulated);
         if (refusal != null) {
             vm.events.addOnce("remote-jar:" + archiveUrl, "net", "remote-jar", "url", archiveUrl, "via", origin,
                     "result", "not fetched: " + refusal);
@@ -126,6 +136,7 @@ public final class RemoteArchives {
             status = response.status();
             archive = response.body();
         } else {
+            downloads++;
             RemoteFetch.Result result = RemoteFetch.download(archiveUrl, userAgent());
             status = result.status();
             archive = result.body();

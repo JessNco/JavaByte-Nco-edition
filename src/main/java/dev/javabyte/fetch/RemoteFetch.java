@@ -29,7 +29,8 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>What is refused: any address that is not {@code http:} or {@code https:}; a host that
  * is, or resolves to, this computer or a private network, so that a sample cannot use the
- * download to look around the analyst's own network; more than {@link #MAX_REDIRECTS}
+ * download to look around the analyst's own network (behind a web proxy the proxy looks names
+ * up itself, and only what this computer finds for the name can be checked); more than {@link #MAX_REDIRECTS}
  * redirects; an answer larger than {@link #MAX_BYTES}. Each redirect is checked like the first
  * address.
  *
@@ -46,6 +47,8 @@ public final class RemoteFetch {
     static final long TOTAL_SECONDS = 60;
     private static final int CONNECT_MILLIS = 10_000;
     private static final int READ_MILLIS = 20_000;
+    /** The longest address asked. No real address comes near it. */
+    static final int MAX_ADDRESS_CHARS = 8000;
 
     private RemoteFetch() {}
 
@@ -88,19 +91,24 @@ public final class RemoteFetch {
         command.add("-cp");
         command.add(System.getProperty("java.class.path"));
         command.add(RemoteFetch.class.getName());
-        command.add(url);
-        command.add(userAgent);
-        if (allowLocal) {
-            command.add("--allow-local");
+        if (url.length() > MAX_ADDRESS_CHARS) {
+            return new Result(0, new byte[0], List.of(), "refused: an address longer than " + MAX_ADDRESS_CHARS + " characters");
         }
         Process helper = null;
         try {
             ProcessBuilder builder = new ProcessBuilder(command);
             // Options for every JVM (JAVA_TOOL_OPTIONS) would be announced on the output.
             builder.redirectError(ProcessBuilder.Redirect.DISCARD);
-            builder.redirectInput(ProcessBuilder.Redirect.from(new File(isWindows() ? "NUL" : "/dev/null")));
             helper = builder.start();
             Process running = helper;
+            // The address is text the sample wrote. It goes to the helper on its input and never
+            // on its command line: on Windows a quotation mark inside an argument can end the
+            // argument, and what follows would be read as further arguments of the helper.
+            try (DataOutputStream to = new DataOutputStream(helper.getOutputStream())) {
+                to.writeUTF(url);
+                to.writeUTF(userAgent.length() > 1000 ? userAgent.substring(0, 1000) : userAgent);
+                to.writeBoolean(allowLocal);
+            }
             Result[] read = new Result[1];
             Thread reader = new Thread(() -> read[0] = readResult(running.getInputStream()), "javabyte-fetch-reader");
             reader.setDaemon(true);
@@ -120,10 +128,6 @@ public final class RemoteFetch {
                 helper.destroyForcibly();
             }
         }
-    }
-
-    private static boolean isWindows() {
-        return System.getProperty("os.name", "").startsWith("Windows");
     }
 
     /** Reads what {@link #main} wrote. Anything unexpected is a failure, never trusted further. */
@@ -156,13 +160,30 @@ public final class RemoteFetch {
     // ------------------------------------------------------------------ the helper process
 
     /**
-     * The helper: {@code RemoteFetch <url> <user-agent> [--allow-local]}. Writes one result to
-     * standard output in the form {@link #readResult} reads, and nothing else.
+     * The helper. It takes no arguments: it reads the address, the user agent and whether a test
+     * allows this computer's own addresses from standard input, as {@link #download} writes
+     * them. Writes one result to standard output in the form {@link #readResult} reads, and
+     * nothing else.
      */
     public static void main(String[] args) throws IOException {
         // Taken before anything can print to it.
         DataOutputStream out = new DataOutputStream(new java.io.FileOutputStream(java.io.FileDescriptor.out));
-        Result result = fetch(args[0], args[1], args.length > 2 && args[2].equals("--allow-local"));
+        // A name keeps the addresses it was first found to have for as long as the helper lives.
+        // The check of an address and the request that follows it then always see the same
+        // answer, whatever this computer's settings for remembering names are and however
+        // slowly the server answers: a name cannot be public when checked and private when
+        // asked. Set before the first lookup, which is when the JVM reads it.
+        java.security.Security.setProperty("networkaddress.cache.ttl", "-1");
+        java.security.Security.setProperty("networkaddress.cache.stale.ttl", "0");
+        String address;
+        String userAgent;
+        boolean allowLocal;
+        try (DataInputStream in = new DataInputStream(new java.io.FileInputStream(java.io.FileDescriptor.in))) {
+            address = in.readUTF();
+            userAgent = in.readUTF();
+            allowLocal = in.readBoolean();
+        }
+        Result result = fetch(address, userAgent, allowLocal);
         out.writeInt(result.status());
         out.writeUTF(result.error() == null ? "" : cut(result.error()));
         out.writeInt(result.requests().size());
@@ -227,7 +248,7 @@ public final class RemoteFetch {
     }
 
     /** Why an address is not asked, or null if it may be. */
-    private static String refusal(URL url, boolean allowLocal) {
+    private static String refusal(URL url, boolean allowLocal) throws UnknownHostException {
         String protocol = url.getProtocol().toLowerCase(Locale.ROOT);
         if (!protocol.equals("http") && !protocol.equals("https")) {
             return "not a web address";
@@ -241,8 +262,9 @@ public final class RemoteFetch {
         }
         try {
             // Every address the name has is checked: one private address among them is enough
-            // to refuse. The JVM then connects to what it resolved here (lookups are cached
-            // for 30 seconds), so a name cannot change between the check and the request.
+            // to refuse. The JVM then connects to what it resolved here (the helper remembers
+            // a lookup for as long as it lives, see main), so a name cannot change between
+            // the check and the request.
             for (InetAddress address : InetAddress.getAllByName(host)) {
                 if (isLocal(address)) {
                     return "the host is this computer or on a private network";
@@ -250,9 +272,10 @@ public final class RemoteFetch {
             }
         } catch (UnknownHostException e) {
             // Behind a proxy the name may only be known to the proxy, which then makes the
-            // request from where it is. Without one there is nothing to connect to.
+            // request from where it is. Without one there is nothing to connect to, and no
+            // request is made: a second lookup must not get a different answer.
             if (!viaProxy(url)) {
-                return null; // The request itself fails with the unknown host, and is reported so.
+                throw e;
             }
         }
         return null;
@@ -286,6 +309,43 @@ public final class RemoteFetch {
                     || (first == 198 && (second == 18 || second == 19)) || first >= 240;
         }
         // fc00::/7, unique local addresses.
-        return (raw[0] & 0xFE) == 0xFC;
+        if ((raw[0] & 0xFE) == 0xFC) {
+            return true;
+        }
+        // IPv6 addresses that stand for an IPv4 address: a gateway on the way turns them back
+        // into it, so the IPv4 address inside is what is reached and what is checked.
+        if (raw[0] == 0x20 && raw[1] == 0x02) {
+            return isLocal(inner(raw, 2)); // 2002::/16, 6to4.
+        }
+        if (raw[0] == 0 && raw[1] == 0x64 && (raw[2] & 0xFF) == 0xFF && (raw[3] & 0xFF) == 0x9B) {
+            // 64:ff9b::/96, NAT64; anything else under 64:ff9b::/32 (64:ff9b:1::/48 is NAT64
+            // for local use) is refused.
+            for (int i = 4; i < 12; i++) {
+                if (raw[i] != 0) {
+                    return true;
+                }
+            }
+            return isLocal(inner(raw, 12));
+        }
+        if (raw[0] == 0x20 && raw[1] == 0x01 && raw[2] == 0 && raw[3] == 0) {
+            return true; // 2001::/32, Teredo: a tunnel to an IPv4 host named inside it.
+        }
+        // ::/64: the old "IPv4-compatible" (::a.b.c.d) and translated (::ffff:0:a.b.c.d) forms.
+        // No public address is here. (::ffff:a.b.c.d is an IPv4 address to the JVM, above.)
+        for (int i = 0; i < 8; i++) {
+            if (raw[i] != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The IPv4 address in four bytes of an IPv6 address. */
+    private static InetAddress inner(byte[] raw, int from) {
+        try {
+            return InetAddress.getByAddress(java.util.Arrays.copyOfRange(raw, from, from + 4));
+        } catch (UnknownHostException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 }

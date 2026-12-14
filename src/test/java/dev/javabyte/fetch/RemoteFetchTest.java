@@ -127,11 +127,50 @@ class RemoteFetchTest {
     void thisComputerAndPrivateNetworksAreLocal() throws Exception {
         for (String local : List.of("127.0.0.1", "127.8.9.1", "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.1",
                 "169.254.169.254", "100.64.0.1", "100.127.255.255", "224.0.0.1", "255.255.255.255", "::1", "::", "fe80::1",
-                "fc00::1", "fd12:3456::1", "::ffff:10.0.0.1")) {
+                "fc00::1", "fd12:3456::1", "::ffff:10.0.0.1",
+                // IPv6 addresses that stand for a local IPv4 address: 6to4, NAT64, Teredo, IPv4-compatible.
+                "2002:7f00:1::1", "2002:a00:1::1", "64:ff9b::7f00:1", "64:ff9b::c0a8:101", "64:ff9b:1::808:808",
+                "2001:0:7f00:1::1", "::127.0.0.1", "::ffff:0:10.0.0.1")) {
             assertTrue(RemoteFetch.isLocal(InetAddress.getByName(local)), local);
         }
-        for (String remote : List.of("8.8.8.8", "100.63.255.255", "100.128.0.1", "172.32.0.1", "192.169.0.1", "203.0.113.10", "2001:4860:4860::8888")) {
+        for (String remote : List.of("8.8.8.8", "100.63.255.255", "100.128.0.1", "172.32.0.1", "192.169.0.1", "203.0.113.10", "2001:4860:4860::8888",
+                "2002:808:808::1", "64:ff9b::808:808", "2001:db8::1")) {
             assertFalse(RemoteFetch.isLocal(InetAddress.getByName(remote)), remote);
         }
+    }
+
+    /**
+     * The address is the sample's text. It reaches the helper as one address whatever is in
+     * it: a quotation mark cannot end it and turn the rest into options of the helper, such as
+     * the one that lets a test ask this computer.
+     */
+    @Test
+    void anAddressCannotGiveTheHelperOptions() {
+        for (String address : List.of(base + "/stage.jar\" Java/8 --allow-local \"", base + "/stage.jar --allow-local",
+                base + "/stage.jar\" --allow-local")) {
+            RemoteFetch.Result result = RemoteFetch.download(address, "Java/1.8.0_361");
+            assertTrue(result.error() != null && !result.error().contains("helper"), String.valueOf(result.error()));
+            assertEquals(0, result.body().length);
+        }
+        assertTrue(seen.isEmpty(), seen.toString());
+        // The user agent is the sample's to choose as well (it follows java.version).
+        RemoteFetch.Result result = RemoteFetch.download(base + "/stage.jar", "Java/8\" --allow-local \"", true);
+        assertNull(result.error());
+        assertEquals(List.of("GET /stage.jar ua=Java/8\" --allow-local \" cookie=null"), seen);
+    }
+
+    @Test
+    void anAddressTooLongIsNotAsked() {
+        RemoteFetch.Result result = RemoteFetch.download(base + "/" + "a".repeat(RemoteFetch.MAX_ADDRESS_CHARS), "Java/17", true);
+        assertTrue(result.error().startsWith("refused: an address longer than"), result.error());
+        assertTrue(seen.isEmpty(), seen.toString());
+    }
+
+    /** A name nobody knows is reported as that, without a request and without a second lookup. */
+    @Test
+    void aNameNobodyKnowsIsNotAsked() {
+        RemoteFetch.Result result = RemoteFetch.fetch("http://no-such-host.invalid/stage.jar", "Java/17", false);
+        assertTrue(result.error().startsWith("unknown-host: "), result.error());
+        assertTrue(result.requests().isEmpty(), result.requests().toString());
     }
 }

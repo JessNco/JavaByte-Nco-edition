@@ -164,7 +164,7 @@ Useful single events:
 - `net.send`: `endpoint`, `preview`, `file`.
 - `net.remote-jar`: `url`, `via`, `result`. The sample opened a `jar:` link to an archive at
   a web address and it was not fetched; `result` says why (`network.remoteJars` is `off`, the
-  answer was no, or nobody could be asked). Once for each archive.
+  answer was no, nobody could be asked, or the run had made its 16 real downloads). Once for each archive.
 - `net.real-download`: `url`, `via`, `requests`, `status`, `size`, `result`. The tool itself
   asked a real server for that archive, because `network.remoteJars` allowed it and no
   `network.http` rule held it. `requests` lists every address asked, redirects included;

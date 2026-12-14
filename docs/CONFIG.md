@@ -200,8 +200,16 @@ What a real download is held to:
 - Never to this computer or a private network (loopback, `10.`, `172.16.`-`172.31.`,
   `192.168.`, link-local, carrier-grade NAT, and the IPv6 equivalents), whether written as an
   address or reached through a name, so a sample cannot use the download to look around
-  your own network. Never to an address with a user name or password in it.
+  your own network. Never to an address with a user name or password in it. An IPv6 address
+  that stands for an IPv4 one (6to4, NAT64, Teredo) is judged by the IPv4 address inside it.
+  A name keeps the addresses it had when it was checked, so it cannot be public for the check
+  and private for the request. One limit to know: if this computer reaches the web through a
+  proxy, the proxy looks names up itself, and only what this computer finds for a name can
+  be checked.
 - At most 5 redirects, each checked like the first address; 64 MB; 60 seconds.
+- At most 16 real downloads in one run, counting those that fail. After that the attempt is
+  recorded as `net.remote-jar` and refused without asking, so a sample cannot use `on` to
+  send requests from this computer for as long as it runs.
 - A run that is isolated has no network (`scripts/run-isolated.sh`, and the desktop app's
   isolation on Windows and Linux), so a download fails there and the report says so. Give
   the archive as a `network.http` rule instead, or run without that layer if you accept it.

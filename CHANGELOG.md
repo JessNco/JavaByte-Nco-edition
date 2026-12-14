@@ -188,7 +188,10 @@ Notable changes, newest first. The report's JSON layout has its own version,
   server the sample named (`net.real-download`). The download is made by a helper process,
   so the process interpreting the sample still never opens a connection; it sends plain GET
   requests with no data from the run, refuses this computer and private networks, follows
-  at most 5 checked redirects, and stops at 64 MB or 60 seconds. `network.mode: offline`
+  at most 5 checked redirects, and stops at 64 MB or 60 seconds. One run makes at most 16
+  real downloads. The address goes to the helper on its input, not its command line, a name
+  keeps the addresses it had when checked, and an IPv6 address standing for an IPv4 one
+  (6to4, NAT64, Teredo) is judged by the address inside it. `network.mode: offline`
   rules it out. An isolated run (`scripts/run-isolated.sh`, the desktop app's isolation)
   has no network, so a download fails there and the report says so. `docs/CONFIG.md` has
   the full list.

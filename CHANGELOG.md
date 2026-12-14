@@ -174,6 +174,33 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- A `jar:` link to an archive on a web server (`jar:http://host/stage.jar!/entry`, also as a
+  `URLClassLoader` URL) was neither fetched nor recorded, and a sample holding a file at the
+  same entry path was handed its own file. The new option `network.remoteJars` decides what
+  such a link does. `off`, the default: nothing is fetched, the attempt is recorded once for
+  each archive as `net.remote-jar`, and the sample gets a refused connection. `ask`: the run
+  waits and asks, once for each archive address. `on`: fetched without asking. The archive
+  is unpacked once by its SHA-256, saved under `loaded-archives/`, and an entry is read from
+  it only. This was entry 12 of `docs/GAPS.md`.
+- **A fetch can be a real download, the first time the tool can use the real network, and
+  only when you turn it on.** If a `network.http` rule matches the archive's address the
+  archive comes from the rule and nothing is sent. Otherwise it is downloaded from the
+  server the sample named (`net.real-download`). The download is made by a helper process,
+  so the process interpreting the sample still never opens a connection; it sends plain GET
+  requests with no data from the run, refuses this computer and private networks, follows
+  at most 5 checked redirects, and stops at 64 MB or 60 seconds. One run makes at most 16
+  real downloads. The address goes to the helper on its input, not its command line, a name
+  keeps the addresses it had when checked, and an IPv6 address standing for an IPv4 one
+  (6to4, NAT64, Teredo) is judged by the address inside it. `network.mode: offline`
+  rules it out. An isolated run (`scripts/run-isolated.sh`, the desktop app's isolation)
+  has no network, so a download fails there and the report says so. `docs/CONFIG.md` has
+  the full list.
+- Under `ask` the question goes to the person at the terminal, to the program driving the
+  run (`question` records in the event stream, answered with `allow N` or `deny N` on
+  `--control stdin`), or to the desktop app's Running screen, and says whether yes means a
+  real download. The time limit does not run while a question waits. A run with nobody to
+  ask, and a run in Windows Sandbox (whose input carries only `stop`; the app passes
+  `--no-questions`), fetches nothing and says so.
 - The eight findings the audit of 13 December left for later (they are gone from
   `docs/GAPS.md`):
   - The connection of a `jar:` URL is a `java.net.JarURLConnection`, so the usual way to find

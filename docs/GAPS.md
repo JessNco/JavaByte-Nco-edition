@@ -28,7 +28,7 @@ let a sample reach the real machine: several suggestions below allow a JDK membe
 needs the test at the top of `javabyte policy` applied to it.
 
 Entries keep the number they were given, so a number missing from the list is a gap that has
-been fixed: 1, 2, 4 and 5 so far.
+been fixed: 1, 2, 4, 5 and 12 so far.
 
 ## Summary
 | # | Gap | How common | Size |
@@ -40,7 +40,6 @@ been fixed: 1, 2, 4 and 5 so far.
 | 9 | java.nio.file.Files directory and attribute methods are unsupported: walkFileTree, newDirectoryStream, find, readAttributes, getAttribute, getLastModi … | Common in malware | medium |
 | 10 | Built-in command answers miss common forms: any redirect or &/&&, reg query, powershell -Command, and sh -c on Linux | Common in malware | medium |
 | 11 | Default charset is the host's UTF-8 while the guest sees file.encoding=Cp1252; | Common in malware | medium |
-| 12 | A `jar:` URL whose archive is remote (`jar:http://...!/entry`) is neither fetched nor recorded | Occasional | small |
 | 13 | MethodHandles.Lookup.findStatic/findVirtual pick the wrong overload when parameter types are sample classes, and never throw NoSuchMethodException | Common in malware | medium |
 | 14 | Generic signatures of sample classes are invisible to reflection (getGenericSuperclass/getGenericType/getGenericInterfaces return the raw class) | Common in malware | medium |
 | 15 | Thread.interrupt() does nothing and uncaught-exception handlers are never called | Common in malware | medium |
@@ -144,14 +143,6 @@ been fixed: 1, 2, 4 and 5 so far.
 - **Evidence:** Probes P15.java and P08.java; real comparison src/R1.java run with -Dfile.encoding=Cp1252. Real JVM: defaultCharset windows-1252; XOR round trip through new String(bytes)/getBytes() gives 'http?//c2.example/gate'. Emulator: 'defaultCharset = UTF-8 prop=Cp1252'; 'new String(bytes) high = 3 fffd roundtrip=false'; 'xor string roundtrip default charset = EEEp:EEc2E'; 'InputStreamReader default = UTF8'; 'FileWriter default enc = 2' bytes for 'é' (1 on Cp1252). Line endings: 'PrintStream println bytes = [120, 10, 121, 10]', 'BufferedWriter newLine = 1', 'String.format %n = 1', 'bat via PrintWriter = 16' (real Windows 18), while System.lineSeparator() length 2 and Files.write(lines) uses CRLF (size 3).
 - **Fix:** Direction right; make it systematic. Derive the guest charset once in GuestEnvironment (Charset.forName(file.encoding), falling back to windows-1252; UTF-8 when the advertised Java is 18 or later unless file.encoding is set). Because host JDK internals keep using UTF-8 and '\n', every guest-visible no-charset entry point must be redirected to its explicit-charset overload rather than patched after the fact: String.<init>([B), ([BII), String.getBytes(), Charset.defaultCharset(), InputStreamReader(InputStream), OutputStreamWriter(OutputStream), PrintStream/PrintWriter constructors without a charset (including the autoflush forms), FileReader/FileWriter (FileStubs), Scanner(InputStream/File/Path), ByteArrayOutputStream.toString(), URLEncoder.encode(String)/URLDecoder.decode(String), Formatter(OutputStream/File), and guest classes that extend these JDK classes via super(...) calls.
 - **Also found as:** Default charset is the host's UTF-8 while the guest is told file.encoding=Cp1252 (Java 8 on Windows)
-
-### 12. A `jar:` URL whose archive is remote (`jar:http://...!/entry`) is neither fetched nor recorded
-
-- **Size:** small
-- **What an analyst loses:** Behaviour not recorded, and a wrong value. A sample that reads a second stage or a config with `new URL("jar:http://host/stage.jar!/entry").openStream()` makes no request the report shows: the host and the archive never appear under `net`. If the sample itself happens to hold a file at the same entry path, it is given that file instead.
-- **Evidence:** Checked on 13 December 2026 after the cast was fixed (this entry was "Casting a jar: URL connection to JarURLConnection fails"; the cast, `getJarFile()`, `getManifest()` and the `!/` root form now work for archives the emulator knows, see `ResourcePlacesTest`). A probe opening `jar:http://c2.test/stage.jar!/config.txt`: `FileNotFoundException: jar:http://c2.test/stage.jar!/config.txt`, no `net` event. Opening `jar:http://c2.test/stage.jar!/<the probe's own class file>`: 2186 bytes, the sample's own copy. The root form's `getJarFile()`: `FileNotFoundException: http://c2.test/stage.jar`. Code: `NetworkStubs.open`, case `"jar"`, asks `SimLoaderSupport.resourceAt`, which falls back to the first copy of the entry when the archive is not a known place.
-- **Fix:** When the archive URL is `http:` or `https:` and not a known place, fetch it through the network simulator (which records `net.http`) and mount it exactly as `ClassLoaderStubs.mountArchives` mounts a `URLClassLoader` URL: one place per distinct archive, by its SHA-256, so that a sample cannot have the same bytes unpacked again under every URL it cares to write; saved under `loaded-archives/`. The table of mounted archives lives in `ClassLoaderStubs.install` today and needs to be shared. Then answer the entry from that place only, and drop the fall-back to another place's copy for a remote archive.
-- **Also found as:** remote jar: URLs are neither fetched nor recorded
 
 ### 13. MethodHandles.Lookup.findStatic/findVirtual pick the wrong overload when parameter types are sample classes, and never throw NoSuchMethodException
 

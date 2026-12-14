@@ -191,7 +191,9 @@ final class NetworkStubs {
 
     /**
      * The simulated connection for a URL: HTTP and HTTPS through the network simulator, file:
-     * from the virtual disk, and jar: entries from the sample. Nothing is fetched for real.
+     * from the virtual disk, and jar: entries from the sample. Nothing is fetched for real, with
+     * one exception the analyst must turn on: a jar: link to an archive on the web
+     * ({@code network.remoteJars}, see {@code RemoteArchives.fetch}).
      */
     private static URLConnection open(VirtualMachine vm, URL url) throws IOException {
         switch (url.getProtocol()) {
@@ -218,9 +220,16 @@ final class NetworkStubs {
                 }
                 String archive = spec.substring(0, bang);
                 boolean whole = bang + 2 == spec.length();
+                boolean remote = dev.javabyte.env.RemoteArchives.isRemote(archive);
+                if (remote && SimLoaderSupport.archiveAt(vm, archive) == null) {
+                    // An archive on the web: fetched from the simulated network if
+                    // network.remoteJars allows it, and otherwise the connection fails.
+                    vm.env.archives.fetch(archive, "jar: link");
+                }
                 byte[] data = whole ? null : SimLoaderSupport.resourceAt(vm, url);
                 if (data == null && !whole) {
-                    throw new FileNotFoundException(url.toString());
+                    throw new FileNotFoundException(remote
+                            ? "JAR entry " + spec.substring(bang + 2) + " not found in " + archive : url.toString());
                 }
                 return new SimJarConnection(url, data, () -> FileStubs.jarBehind(vm, archive), archiveModified(vm, archive));
             }

@@ -403,6 +403,18 @@ fn stand_in_check(schema: &Schema, text: &str) -> Validation {
     Validation { valid: problems.is_empty(), problems }
 }
 
+#[derive(Serialize)]
+struct AnswerArgs {
+    id: u32,
+    allow: bool,
+}
+
+/// Answers the question the running analysis is waiting on. The example run shown in a
+/// browser asks none.
+pub async fn answer_question(id: u32, allow: bool) -> Result<(), String> {
+    if in_desktop_app() { invoke("answer_question", AnswerArgs { id, allow }).await } else { Ok(()) }
+}
+
 /// Asks the running analysis to stop; it keeps what it found.
 pub async fn stop_run() -> Result<(), String> {
     if in_desktop_app() {

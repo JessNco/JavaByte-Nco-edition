@@ -7,6 +7,7 @@ error-java-missing = Java did not start. Reinstall JavaByte to restore the Java 
 error-tool-failed = The JavaByte tool failed (exit code { $code }): { $detail }
 error-tool-output = Unexpected output from the JavaByte tool: { $detail }
 error-stop-not-sent = The stop request could not be sent: { $detail }
+error-answer-not-sent = Your answer could not be sent: { $detail }
 error-not-found = { $path } could not be found.
 error-already-running = An analysis is already running. Stop it or wait for it to finish.
 error-results-folder = The results folder could not be created: { $detail }

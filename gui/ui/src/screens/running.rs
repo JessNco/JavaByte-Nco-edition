@@ -40,6 +40,11 @@ pub fn RunningScreen() -> impl IntoView {
                         last_announced_ms.set_value(now.elapsed_ms);
                         announcer().say(progress_sentence(&now));
                     }
+                    // A question is said once, when it arrives; the run waits for the answer.
+                    if let Some(question) = &now.question
+                        && status.with_untracked(|s| s.question.as_ref().is_none_or(|shown| shown.id != question.id)) {
+                            announcer().say(question_sentence(question));
+                        }
                     // Windows Sandbox takes a while to start: said once, when it begins.
                     if let Some(starting) = &now.starting
                         && status.with_untracked(|s| s.starting.is_none()) {
@@ -77,6 +82,17 @@ pub fn RunningScreen() -> impl IntoView {
             stop();
         }
     });
+
+    let answer = move |allow: bool| {
+        let Some(id) = status.with_untracked(|s| s.question.as_ref().map(|q| q.id)) else { return };
+        // Taken off the screen at once, so that it cannot be answered twice.
+        status.update(|s| s.question = None);
+        spawn_local(async move {
+            if let Err(message) = bridge::answer_question(id, allow).await {
+                announcer().say(message);
+            }
+        });
+    };
 
     // After Windows Sandbox failed to start: the same analysis in an AppContainer, which the
     // person chose here; never done without asking (docs/gui/WINDOWS-SANDBOX.md).
@@ -122,6 +138,17 @@ pub fn RunningScreen() -> impl IntoView {
             }}
         </p>
         {move || status.with(|s| s.starting.clone()).map(|starting| view! { <p class="starting">{starting}</p> })}
+        {move || status.with(|s| s.question.clone()).map(|question| view! {
+            <div class="outcome" role="region" aria-labelledby="question-heading">
+                <h3 id="question-heading">{t!("run-question-heading")}</h3>
+                <p>{question_sentence(&question)}</p>
+                <p class="hint">{t!("run-question-note")}</p>
+                <div class="buttons">
+                    <button type="button" on:click=move |_| answer(false)>{t!("run-question-deny")}</button>
+                    <button type="button" on:click=move |_| answer(true)>{t!("run-question-allow")}</button>
+                </div>
+            </div>
+        })}
         {move || status.with(|s| s.isolation_failed.clone()).map(|problem| view! {
             <div class="error-summary" role="region" aria-labelledby="isolation-failed-heading">
                 <h3 id="isolation-failed-heading">{t!("running-isolation-failed-heading")}</h3>
@@ -209,4 +236,14 @@ fn progress_sentence(status: &RunStatus) -> String {
         programs = count("process"),
         classes = count("class"),
     )
+}
+
+/// A question in words. What it is about is the sample's text, shown as untrusted text is.
+fn question_sentence(question: &javabyte_gui_protocol::stream::Question) -> String {
+    let subject = display_text(&question.subject, 300).text;
+    match question.kind.as_str() {
+        "remote-jar-download" => t!("run-question-remote-jar-download", address = subject),
+        "remote-jar-simulated" => t!("run-question-remote-jar-simulated", address = subject),
+        _ => t!("run-question-other", kind = display_text(&question.kind, 40).text, subject = subject),
+    }
 }

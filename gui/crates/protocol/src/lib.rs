@@ -135,6 +135,9 @@ pub struct RunStatus {
     /// The isolation chosen could not start, and why; the screen offers another way.
     #[serde(default)]
     pub isolation_failed: Option<String>,
+    /// A question the run is waiting on, until it is answered.
+    #[serde(default)]
+    pub question: Option<stream::Question>,
 }
 
 /// Where a run is in its life.

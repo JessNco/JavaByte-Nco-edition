@@ -152,6 +152,7 @@ itself is present at `samplePath`.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `mode` | `respond` | `respond`: connections succeed. `offline`: they fail as on an unplugged machine |
+| `remoteJars` | `off` | What a `jar:` link to an archive on a web server does; see below |
 | `http` | `[]` | Canned HTTP answers |
 | `sockets` | `[]` | Bytes a raw socket receives after connecting |
 | `dns` | `{}` | Host name to IPv4 address |
@@ -162,6 +163,67 @@ itself is present at `samplePath`.
 `defaultAddress`, `localAddress` and every `dns` value must be IPv4 dotted quads (four parts,
 0-255). `macAddress` must be six two-digit hex octets separated by `:` or `-`. A run with any
 other value stops before it starts, naming the key, and `javabyte validate` lists it.
+
+`remoteJars` decides what happens when the sample opens a link such as
+`jar:http://host/stage.jar!/config.txt`, or gives a `URLClassLoader` the URL
+`jar:http://host/stage.jar!/`. It is the only option that can make the tool use the real
+network. YAML reads a bare `off` or `on` as false or true; the tool takes either spelling to
+mean the word.
+
+| Value | What happens |
+| --- | --- |
+| `off` | Nothing is fetched. The attempt is recorded once for each archive as `net.remote-jar`, with the address, and the sample gets a refused connection |
+| `ask` | The run waits and asks you, once for each archive address. Yes is as `on`, no is as `off`. The time limit does not run while it waits |
+| `on` | The archive is fetched without asking |
+
+Where a fetched archive comes from:
+
+- If a `network.http` rule matches the address, from that rule (`bodyFile` or `bodyBase64`),
+  as a simulated request recorded as `net.http`. Nothing is sent. Use this when you already
+  have the archive.
+- Otherwise it is **downloaded from the real server**, and recorded as `net.real-download`
+  with every address asked, the status and the size.
+- With `mode: offline` nothing is downloaded: the connection fails like every other.
+
+Before you allow a real download, know what it does. The server learns this computer's
+address and that someone is fetching its archive. The archive, which may be live malware, is
+saved under `loaded-archives/` in the results folder. Its classes are only ever interpreted,
+like the sample's own.
+
+What a real download is held to:
+
+- It is made by a small helper process started for it. The process that interprets the
+  sample still never looks up a name or opens a connection, and the helper is given only the
+  address: no cookies, no credentials, nothing from the run.
+- Plain `GET` requests to `http:` and `https:` addresses only, named as the pretend
+  computer's Java would name itself (`User-Agent: Java/<java.version>`).
+- Never to this computer or a private network (loopback, `10.`, `172.16.`-`172.31.`,
+  `192.168.`, link-local, carrier-grade NAT, and the IPv6 equivalents), whether written as an
+  address or reached through a name, so a sample cannot use the download to look around
+  your own network. Never to an address with a user name or password in it. An IPv6 address
+  that stands for an IPv4 one (6to4, NAT64, Teredo) is judged by the IPv4 address inside it.
+  A name keeps the addresses it had when it was checked, so it cannot be public for the check
+  and private for the request. One limit to know: if this computer reaches the web through a
+  proxy, the proxy looks names up itself, and only what this computer finds for a name can
+  be checked.
+- At most 5 redirects, each checked like the first address; 64 MB; 60 seconds.
+- At most 16 real downloads in one run, counting those that fail. After that the attempt is
+  recorded as `net.remote-jar` and refused without asking, so a sample cannot use `on` to
+  send requests from this computer for as long as it runs.
+- A run that is isolated has no network (`scripts/run-isolated.sh`, and the desktop app's
+  isolation on Windows and Linux), so a download fails there and the report says so. Give
+  the archive as a `network.http` rule instead, or run without that layer if you accept it.
+
+Either way the archive is unpacked once however many links and addresses name it, and its
+classes can then be loaded. An entry is read from that archive only, never from a file the
+sample holds at the same path. A status of 400 or more, or an answer that is no archive, fails
+as it would on a JVM.
+
+Who is asked under `ask`: the person at the terminal, when the run was started from one; the
+program that started the run with `--control stdin`, which gets a `question` record in the
+event stream (or a line on standard error) and answers `allow N` or `deny N`; the desktop
+app's Running screen. The question says whether yes means a real download. A run with none
+of these has nobody to ask, fetches nothing, and says so in the `net.remote-jar` event.
 
 `http[]`: `url` is a regular expression searched for in the full URL; the first matching rule
 wins. Set `status`, `headers`, and one of `body`, `bodyBase64`, `bodyFile`. With no matching rule

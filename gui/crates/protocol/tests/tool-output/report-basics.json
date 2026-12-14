@@ -302,6 +302,7 @@
     },
     "network" : {
       "mode" : "respond",
+      "remoteJars" : "off",
       "http" : [ ],
       "sockets" : [ ],
       "dns" : { },

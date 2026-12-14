@@ -217,6 +217,21 @@ public final class EmulatorConfig {
                 + "connections fail as on an unplugged computer.", allowed = {"respond", "offline"})
         public String mode = "respond";
 
+        /**
+         * What happens when the sample opens a {@code jar:} link whose archive is at a web
+         * address, such as {@code jar:http://host/stage.jar!/entry}, including one given to a
+         * {@code URLClassLoader}. This is the only option that can make the tool use the real
+         * network: unless {@link #http} has an answer for the address, a fetch is a download
+         * from the server the sample named. That tells the server it is being looked at and
+         * brings its archive onto this computer, so it is off unless asked for.
+         */
+        @ConfigDoc(value = "Remote jar links (jar:http://host/file.jar!/entry). off: never fetched; the attempt is "
+                + "recorded and fails. ask: you are asked each time a new archive is wanted. on: fetched without "
+                + "asking. A fetch DOWNLOADS the archive from the real server, unless a web answer set here matches "
+                + "the address or the network behaviour is offline.",
+                allowed = {"off", "ask", "on"})
+        public String remoteJars = "off";
+
         @ConfigDoc("Answers for web requests. The first rule whose pattern matches the address is used.")
         public List<HttpRule> http = new ArrayList<>();
 

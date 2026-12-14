@@ -172,6 +172,21 @@ public final class NetworkSimulator {
         return mac;
     }
 
+    /** True if connections fail as on an unplugged computer ({@code network.mode: offline}). */
+    public boolean isOffline() {
+        return offline();
+    }
+
+    /** True if the configuration has an answer for this web address. */
+    public boolean hasHttpRule(String url) {
+        for (EmulatorConfig.HttpRule candidate : config.http) {
+            if (candidate.url != null && Pattern.compile(candidate.url).matcher(url).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Performs a simulated HTTP exchange. */
     public HttpResponse http(String method, String url, Map<String, ?> requestHeaders, byte[] body) throws IOException {
         String savedBody = body.length == 0 ? null : artifacts.save("network", "http-request-" + payloadCounter++ + ".bin", body);

@@ -154,7 +154,8 @@ public final class SimLoaderSupport {
      * <ul>
      *   <li>A {@code jar:} URL naming a known place (the sample, a class-path archive, an archive
      *       a loader fetched): that place's file at the entry, or null if it has none there.
-     *   <li>A {@code jar:} URL naming an archive that is not known: the first copy of the entry,
+     *   <li>A {@code jar:} URL naming an archive on the web that was not fetched: null.
+     *   <li>A {@code jar:} URL naming any other archive that is not known: the first copy of the entry,
      *       as for every {@code jar:} URL before places were told apart. Samples write their
      *       own archive's URL in more than one spelling.
      * </ul>
@@ -179,6 +180,11 @@ public final class SimLoaderSupport {
             byte[] file = entry.endsWith("/") ? null : copyFrom(vm, source, entry);
             return file != null || !vm.classes.directoryPlaces(entry).contains(source) ? file : new byte[0];
         }
+        if (RemoteArchives.isRemote(archive)) {
+            // An archive on the web that was not fetched has nothing to read. Another place's
+            // file at the same path is not what the link names.
+            return null;
+        }
         List<ClassRepository.ResourceCopy> copies = vm.classes.resourceCopies(entry);
         return copies.isEmpty() ? null : copies.get(0).data();
     }
@@ -190,6 +196,11 @@ public final class SimLoaderSupport {
      * @param archiveUrl the URL of the archive itself, the part of a {@code jar:} URL before {@code !/}
      */
     public static ClassRepository.Source archiveAt(VirtualMachine vm, String archiveUrl) {
+        // An archive read from an address is known by every address it was read from.
+        ClassRepository.Source fetched = vm.env.archives.at(archiveUrl);
+        if (fetched != null) {
+            return fetched;
+        }
         for (ClassRepository.Source source : vm.classes.sources()) {
             if (!vm.classes.isDirectory(source) && archiveUrl.equals(locationOrNull(vm, source))) {
                 return source;

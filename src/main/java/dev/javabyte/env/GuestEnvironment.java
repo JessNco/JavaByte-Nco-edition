@@ -30,6 +30,8 @@ public final class GuestEnvironment {
     public final GuestRegion region;
     public final VirtualFileSystem files;
     public final NetworkSimulator network;
+    /** Archives read from addresses the sample gave: loader URLs and remote {@code jar:} links. */
+    public final RemoteArchives archives;
     /** The simulated hardware and Windows identity that every hardware question is answered from. */
     public final MachineProfile machine;
     public final Properties properties = new Properties();
@@ -53,6 +55,7 @@ public final class GuestEnvironment {
         this.region = GuestRegion.of(config);
         this.files = new VirtualFileSystem(windows, vm.events, vm.config.limits.maxWrittenBytes, start);
         this.network = new NetworkSimulator(vm.config.network, vm.events, vm.artifacts);
+        this.archives = new RemoteArchives(vm);
         this.machine = new MachineProfile(vm.config, start);
         this.stdout = consoleStream("stdout");
         this.stderr = consoleStream("stderr");

@@ -18,6 +18,8 @@ pub enum StreamRecord {
     Progress(Progress),
     /// One entry point, or the queued work after it, has ended.
     Entry(RunResult),
+    /// The run waits for a yes or no, sent back as `allow <id>` or `deny <id>`.
+    Question(Question),
     /// Sent once, last: the exit code, how each part ended, and the summary.
     Finish(Box<Finish>),
     /// A record type added by a newer tool. Ignored rather than treated as an error.
@@ -99,6 +101,19 @@ impl Event {
         }
         text
     }
+}
+
+/// Something the run asks before doing it, when an option is set to `ask`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// The number to answer with, counted from 1 within the run.
+    pub id: u32,
+    /// What sort of thing is asked: `remote-jar-download` (fetch an archive from the real
+    /// server) or `remote-jar-simulated` (take it from the settings' web answers).
+    pub kind: String,
+    /// What exactly: for both kinds, the archive's web address. Written by the sample, so
+    /// untrusted.
+    pub subject: String,
 }
 
 /// A progress record.

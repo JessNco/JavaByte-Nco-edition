@@ -62,10 +62,8 @@ final class ClassLoaderStubs {
     static void install(VirtualMachine vm) {
         vm.env.appLoader.followJavaVersion(() -> SystemStubs.legacyJava(vm.env));
         vm.env.appLoader.followClassPath(() -> classPathUrls(vm));
-        // Archives already mounted from URLClassLoader URLs, so each is read only once.
-        Map<String, ClassRepository.Source> mountedArchives = new HashMap<>();
         BuiltinLoaders builtins = new BuiltinLoaders(vm);
-        vm.stubs.onClass("java/lang/ClassLoader", ctx -> loaderOperation(vm, ctx, mountedArchives, builtins));
+        vm.stubs.onClass("java/lang/ClassLoader", ctx -> loaderOperation(vm, ctx, builtins));
         // A real URLClassLoader fetches from its URLs whenever JDK code asks it for something,
         // so the guest gets a loader that only remembers them. The overloads are
         // (URL[]), (URL[], parent), (URL[], parent, factory), (name, URL[], parent) and
@@ -267,7 +265,7 @@ final class ClassLoaderStubs {
      * Answers every {@code ClassLoader} method the guest calls, on any loader it holds: the
      * built-in ones, {@code URLClassLoader}s and the sample's own loaders.
      */
-    private static Object loaderOperation(VirtualMachine vm, CallContext ctx, Map<String, ClassRepository.Source> mountedArchives,
+    private static Object loaderOperation(VirtualMachine vm, CallContext ctx,
             BuiltinLoaders builtins) throws Exception {
         switch (ctx.name) {
             case "<init>":
@@ -275,7 +273,7 @@ final class ClassLoaderStubs {
             case "defineClass":
                 return define(vm, ctx, "ClassLoader.defineClass");
             case "loadClass", "findClass", "findSystemClass", "findLoadedClass":
-                return load(vm, ctx, mountedArchives);
+                return load(vm, ctx);
             case "getSystemClassLoader":
                 return vm.env.appLoader;
             case "getPlatformClassLoader":
@@ -299,20 +297,20 @@ final class ClassLoaderStubs {
                 // The name given to the constructor, held in a field; reading it is harmless.
                 return ctx.receiver instanceof ClassLoader loader ? loader.getName() : null;
             case "getResourceAsStream", "getSystemResourceAsStream":
-                mountIfUrlLoader(vm, ctx, mountedArchives);
+                mountIfUrlLoader(vm, ctx);
                 return ReflectionStubs.resourceStream(vm, stripSlash(ctx.stringArg(0)));
             case "getResource", "getSystemResource":
-                mountIfUrlLoader(vm, ctx, mountedArchives);
+                mountIfUrlLoader(vm, ctx);
                 return ReflectionStubs.resourceUrl(vm, stripSlash(ctx.stringArg(0)));
             case "getResources", "getSystemResources":
-                mountIfUrlLoader(vm, ctx, mountedArchives);
+                mountIfUrlLoader(vm, ctx);
                 return Collections.enumeration(ReflectionStubs.resourceUrls(vm, stripSlash(ctx.stringArg(0))));
             case "findResource": {
-                List<URL> own = ownResources(vm, ctx, mountedArchives, builtins);
+                List<URL> own = ownResources(vm, ctx, builtins);
                 return own.isEmpty() ? null : own.get(0);
             }
             case "findResources":
-                return Collections.enumeration(ownResources(vm, ctx, mountedArchives, builtins));
+                return Collections.enumeration(ownResources(vm, ctx, builtins));
             case "getURLs":
                 return ctx.receiver instanceof URLClassLoader ? ctx.proceed() : new URL[0];
             case "addURL":
@@ -393,7 +391,7 @@ final class ClassLoaderStubs {
      * loader's own {@code findClass} if the sample overrides it, then any archives a
      * {@code URLClassLoader} points at, then the JDK.
      */
-    private static Object load(VirtualMachine vm, CallContext ctx, Map<String, ClassRepository.Source> mountedArchives) throws Exception {
+    private static Object load(VirtualMachine vm, CallContext ctx) throws Exception {
         String name = ctx.stringArg(0);
         String internalName = name.replace('.', '/');
         GuestClass guest = vm.classes.find(internalName);
@@ -412,7 +410,7 @@ final class ClassLoaderStubs {
             }
         }
         if (guest == null && ctx.receiver instanceof SimURLClassLoader urlLoader) {
-            mountArchives(vm, urlLoader, mountedArchives);
+            mountArchives(vm, urlLoader);
             guest = vm.classes.find(internalName);
         }
         if (guest != null) {
@@ -435,9 +433,9 @@ final class ClassLoaderStubs {
      * as a class lookup does: a sample that drops a jar and asks its loader for a resource in
      * it, before loading any class from it, must find it.
      */
-    private static void mountIfUrlLoader(VirtualMachine vm, CallContext ctx, Map<String, ClassRepository.Source> mountedArchives) {
+    private static void mountIfUrlLoader(VirtualMachine vm, CallContext ctx) {
         if (ctx.receiver instanceof SimURLClassLoader urlLoader) {
-            mountArchives(vm, urlLoader, mountedArchives);
+            mountArchives(vm, urlLoader);
         }
     }
 
@@ -446,38 +444,52 @@ final class ClassLoaderStubs {
      * simulated network. The built-in loaders' own path is not read: it is the sample itself,
      * already loaded, and extension jars that exist only as names.
      */
-    private static void mountArchives(VirtualMachine vm, SimURLClassLoader loader, Map<String, ClassRepository.Source> mounted) {
+    private static void mountArchives(VirtualMachine vm, SimURLClassLoader loader) {
+        dev.javabyte.env.RemoteArchives archives = vm.env.archives;
         for (URL url : loader.guestURLs()) {
-            if (mounted.containsKey(url.toExternalForm())) {
+            String key = url.toExternalForm();
+            if (archives.tried(key)) {
+                continue;
+            }
+            // jar:<address>!/ names the archive at the address, as the address alone does.
+            boolean jarLink = url.getProtocol().equals("jar") && key.endsWith("!/");
+            String address = jarLink ? key.substring(4, key.length() - 2) : key;
+            if (jarLink && dev.javabyte.env.RemoteArchives.isRemote(address)) {
+                // A remote jar: link is fetched only if network.remoteJars allows it, and the
+                // fetch records itself.
+                try {
+                    archives.mount(key, archives.fetch(address, "URLClassLoader"));
+                } catch (java.net.ConnectException refused) {
+                    // Under "ask" a refusal may only mean nobody could be asked this time, so
+                    // the next lookup tries again; the fetch itself remembers a real answer.
+                    if (!"ask".equals(vm.config.network.remoteJars)) {
+                        archives.none(key);
+                    }
+                } catch (IOException nothingThere) {
+                    archives.none(key);
+                }
                 continue;
             }
             byte[] archive = null;
             ClassRepository.Source place = null;
             try {
-                if (url.getProtocol().equals("file")) {
-                    archive = vm.env.files.read(FileStubs.pathFromFileUrl(url.getPath(), vm.env.windows));
+                if (address.startsWith("file:")) {
+                    archive = vm.env.files.read(FileStubs.pathFromFileUrl(new URL(address).getPath(), vm.env.windows));
                 } else if (url.getProtocol().startsWith("http")) {
-                    archive = vm.env.network.http("GET", url.toExternalForm(), Map.of(), new byte[0]).body();
+                    archive = vm.env.network.http("GET", key, Map.of(), new byte[0]).body();
                 }
                 if (archive != null && archive.length > 0) {
-                    // The same bytes under another URL are the same archive: unpacking them again
-                    // would keep a second copy of every entry, as often as the sample cares to ask.
-                    String digest = "sha256:" + VirtualMachine.sha256(archive);
-                    place = mounted.get(digest);
-                    if (place == null) {
-                        place = new ClassRepository.Source(ClassRepository.SourceKind.URL, url.toExternalForm());
-                        mounted.put(digest, place);
-                        vm.classes.addArchive(archive, "URLClassLoader:" + url, place);
-                        vm.artifacts.save("loaded-archives", VirtualMachine.sha256(archive).substring(0, 16) + ".jar", archive);
-                    }
+                    place = archives.mount(key, archive, "URLClassLoader");
                 }
             } catch (IOException e) {
                 archive = null;
             }
-            // Which place a URL's archive is, or null for a URL that had none: a loader finds
+            // Which place a URL's archive is, or none for a URL that had none: a loader finds
             // by itself only what its own URLs hold (see ownResources).
-            mounted.put(url.toExternalForm(), place);
-            vm.events.add("class", "load-archive", "url", url.toExternalForm(),
+            if (place == null) {
+                archives.none(key);
+            }
+            vm.events.add("class", "load-archive", "url", key,
                     "found", archive != null && archive.length > 0,
                     "sha256", archive == null || archive.length == 0 ? null : VirtualMachine.sha256(archive));
         }
@@ -493,18 +505,18 @@ final class ClassLoaderStubs {
      * {@code ClassLoader.findResource} does. {@code getResource} goes on answering from every
      * place, since it asks the parents too.
      */
-    private static List<URL> ownResources(VirtualMachine vm, CallContext ctx, Map<String, ClassRepository.Source> mounted,
+    private static List<URL> ownResources(VirtualMachine vm, CallContext ctx,
             BuiltinLoaders builtins) {
         String path = stripSlash(ctx.stringArg(0));
         List<URL> found;
         if (ctx.receiver == vm.env.appLoader) {
             found = SimLoaderSupport.resourceUrls(vm, path, place -> place.kind() != ClassRepository.SourceKind.URL);
         } else if (ctx.receiver instanceof SimURLClassLoader urlLoader && !builtins.isBuiltin(urlLoader)) {
-            mountArchives(vm, urlLoader, mounted);
+            mountArchives(vm, urlLoader);
             Set<ClassRepository.Source> own = new HashSet<>();
             found = new java.util.ArrayList<>();
             for (URL url : urlLoader.guestURLs()) {
-                ClassRepository.Source place = mounted.get(url.toExternalForm());
+                ClassRepository.Source place = vm.env.archives.at(url.toExternalForm());
                 if (place != null) {
                     own.add(place);
                 } else if (url.getProtocol().equals("file")) {

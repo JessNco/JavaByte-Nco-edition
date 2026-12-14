@@ -1,0 +1,23 @@
+description: 'A downloader that reads its second stage through jar links to an archive on a web server (jar:http://host/stage.jar!/entry). By default nothing is fetched. Each attempt is recorded once with the address, the sample sees a refused connection, it is never handed its own file at the same path, and it goes on.'
+techniques: [remote-jar, staged-loader, url-classloader]
+fixture: dev.javabyte.guest.sim.RemoteStage
+stages:
+  - name: default
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^config: java\.net\.ConnectException: Connection refused: connect$'
+        - '^same path as own class: java\.net\.ConnectException'
+        - '^whole archive: java\.net\.ConnectException'
+        - '^mirror: java\.net\.ConnectException'
+        - '^loader finds: null$'
+        - '^no second stage: dev\.javabyte\.guest\.sim\.Payload$'
+      events:
+        - {category: net, action: remote-jar, where: {url: '^http://c2\.stage\.test/stage\.jar$', result: 'not fetched: network\.remoteJars is off'}, min: 1, max: 1, because: 'the server and the archive are in the report, once'}
+        - {category: net, action: remote-jar, where: {url: '^http://mirror\.stage\.test/copy\.jar$'}, min: 1, max: 1}
+        - {category: process, action: exec, where: {command: 'after-remote-stage\.exe'}, because: 'the sample goes on after the refusal'}
+      absent:
+        - {category: net, action: http, because: 'off means no request, not even a simulated one'}
+        - {category: class, action: load-archive, where: {found: 'true'}}
+        - {category: process, action: exec, where: {command: 'stage2'}}
+      forbidOutcomes: [uncaught-exception]

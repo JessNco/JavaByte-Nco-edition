@@ -52,7 +52,9 @@ javabyte-sandbox windows-sandbox [--map HOST=GUEST[:rw]]... [--stage FILE]... --
   Sandbox. Inside, a script runs the program with its output going to a file, which the helper
   copies to its own output as it grows. Stop is relayed through a file: when the helper's input
   says `stop` or ends, it creates the file, and a small loop inside the sandbox turns that into
-  `stop` on the program's input. The sandbox shuts itself down when the program ends, and the
+  `stop` on the program's input. Only a stop can be relayed this way, not the answer to a
+  question, so the app starts the tool with `--no-questions` and a setting of "ask" (remote jar
+  links) behaves as "off" in Windows Sandbox. The sandbox shuts itself down when the program ends, and the
   helper exits with the program's exit code. If the exit code has not arrived 10 seconds after
   Stop, the helper gives up, deletes its folders and exits with code 70. Each run's folder in
   `TEMP` has a unique name and a lock, and the next run deletes folders left by a helper that

@@ -86,6 +86,7 @@ impl Simulation {
             entry: "com.example.Main.main".into(),
             starting: None,
             isolation_failed: None,
+            question: None,
         }
     }
 

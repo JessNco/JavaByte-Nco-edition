@@ -87,7 +87,7 @@ public final class InvocationRouter {
     /**
      * {@code invokevirtual} and {@code invokeinterface}. What the receiver is decides, in this
      * order: an instance of an interpreted class (its own method, then {@code Object}'s, then
-     * its JDK ancestor's), a guest lambda, a guest proxy, an array, a guest lambda behind a
+     * its JDK ancestor's), a guest lambda, a guest proxy, a guest annotation, an array, a guest lambda behind a
      * JDK proxy, and finally any other host object, which goes to {@link #hostCall}.
      */
     public Object invokeVirtual(String owner, String name, String desc, Object receiver, Object[] args) {
@@ -112,6 +112,9 @@ public final class InvocationRouter {
         }
         if (receiver instanceof GuestProxy proxy) {
             return invokeProxy(proxy, name, desc, args);
+        }
+        if (receiver instanceof dev.javabyte.model.GuestAnnotation annotation) {
+            return Annotations.call(vm, annotation, name, desc, args);
         }
         if (owner.charAt(0) == '[') {
             // Methods "of" an array type are Object's, except clone(), which arrays make public.

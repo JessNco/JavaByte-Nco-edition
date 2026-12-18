@@ -67,6 +67,20 @@ class DifferentialTest {
     }
 
     /**
+     * Run-time annotations on guest classes: a module base class reading its subclass's
+     * annotation (as client mods register modules), every kind of member value, defaults,
+     * {@code @Inherited}, and an annotation kept in the class file only, which stays hidden.
+     */
+    @Test
+    void annotationsOnGuestClassesMatchRealJvm() throws Exception {
+        List<String> expected = Fixtures.realOutput(dev.javabyte.guest.Annotated.class);
+        Report report = Fixtures.run(Fixtures.config(Fixtures.jar(temp, Map.of(), dev.javabyte.guest.Annotated.class)));
+        assertEquals(String.join("\n", expected), String.join("\n", Fixtures.stdout(report)), Fixtures.outcomes(report));
+        assertEquals(List.of(), report.events().byCategory("gap"), "no emulation gaps expected");
+        assertEquals("TargetESP RENDER", expected.get(0), "fixture self-check");
+    }
+
+    /**
      * {@code Object.clone()} on plain guest objects, on guest classes that extend JDK classes and
      * through reflection, and the three atomic field updaters with their error cases.
      */

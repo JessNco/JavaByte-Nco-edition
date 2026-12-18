@@ -354,8 +354,12 @@ final class ReflectionStubs {
                 return (cls.node.access & Opcodes.ACC_ANNOTATION) != 0 ? 1 : 0;
             case "isSynthetic":
                 return (cls.node.access & Opcodes.ACC_SYNTHETIC) != 0 ? 1 : 0;
-            case "isArray", "isPrimitive", "isRecord", "isHidden", "desiredAssertionStatus", "isAnnotationPresent":
+            case "isArray", "isPrimitive", "isRecord", "isHidden", "desiredAssertionStatus":
                 return 0;
+            case "isAnnotationPresent":
+                return dev.javabyte.vm.Annotations.present(cls, ctx.arg(0)) ? 1 : 0;
+            case "getAnnotation", "getDeclaredAnnotation":
+                return dev.javabyte.vm.Annotations.find(vm, cls, ctx.arg(0), ctx.name.equals("getDeclaredAnnotation"));
             case "isMemberClass": {
                 org.objectweb.asm.tree.InnerClassNode nested = nestingOf(cls);
                 return nested != null && nested.outerName != null ? 1 : 0;
@@ -411,8 +415,8 @@ final class ReflectionStubs {
             case "toString":
                 return cls.toString();
             case "getAnnotations", "getDeclaredAnnotations":
-                return new Annotation[0];
-            case "getComponentType", "componentType", "getAnnotation", "getSigners", "getEnclosingMethod":
+                return dev.javabyte.vm.Annotations.all(vm, cls, ctx.name.equals("getDeclaredAnnotations"));
+            case "getComponentType", "componentType", "getSigners", "getEnclosingMethod":
                 return null;
             default:
                 return vm.router.gap("Class." + ctx.name + ctx.desc + " on interpreted class", ctx.desc);

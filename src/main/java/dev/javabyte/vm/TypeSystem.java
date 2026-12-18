@@ -199,6 +199,9 @@ public final class TypeSystem {
             GuestClass iface = vm.classes.find(lambda.interfaceName());
             return lambda.interfaceName().equals(type) || (iface != null && iface.isSubtypeOf(type));
         }
+        if (value instanceof dev.javabyte.model.GuestAnnotation annotation) {
+            return annotation.type().isSubtypeOf(type);
+        }
         if (value instanceof dev.javabyte.model.GuestProxy proxy) {
             for (Object mirror : proxy.interfaces()) {
                 Class<?> host = mirror instanceof Class<?> cls ? cls : null;
@@ -343,9 +346,10 @@ public final class TypeSystem {
      * that class is reported if the host has it.
      */
     public Class<?> reportedClass(Object value) {
-        if (value instanceof dev.javabyte.model.GuestProxy) {
+        if (value instanceof dev.javabyte.model.GuestProxy || value instanceof dev.javabyte.model.GuestAnnotation) {
             // The class of a real proxy is generated and extends Proxy; this is the nearest
-            // honest answer, and Proxy.isProxyClass recognises it.
+            // honest answer, and Proxy.isProxyClass recognises it. A JVM's annotations are
+            // proxies too.
             return java.lang.reflect.Proxy.class;
         }
         if (value instanceof GuestLambda) {

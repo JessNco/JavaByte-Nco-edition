@@ -174,6 +174,18 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- Run-time annotations on the sample's own classes can be read: `Class.getAnnotation`,
+  `getDeclaredAnnotation`, `isAnnotationPresent`, `getAnnotations` and
+  `getDeclaredAnnotations`. Each answered "none", so a client mod whose module base class reads
+  its subclass's annotation for the module's name (and throws without one) died at start-up
+  with its own "Error <module>". The annotation's members give the values written in the class
+  file or the annotation type's defaults, of every kind (primitives, strings, classes, enum
+  constants, nested annotations, arrays), made only when asked for. `@Inherited` and
+  class-file-only retention behave as on a JVM. A JDK annotation type on a sample class
+  (`@Deprecated`) is reported present, but its object is not built: `getAnnotation` gives
+  `null` and `getAnnotations` leaves it out, each with a gap event. Annotations on methods,
+  fields and parameters are still not read (gap 39 in `docs/GAPS.md`). `DifferentialTest`
+  (`guest/Annotated`) and scenario `limitation-jdk-annotation`.
 - A `jar:` link to an archive on a web server (`jar:http://host/stage.jar!/entry`, also as a
   `URLClassLoader` URL) was neither fetched nor recorded, and a sample holding a file at the
   same entry path was handed its own file. The new option `network.remoteJars` decides what

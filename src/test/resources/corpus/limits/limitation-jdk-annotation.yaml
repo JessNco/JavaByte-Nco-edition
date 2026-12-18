@@ -1,0 +1,10 @@
+description: 'LIMITATION: a JDK annotation (such as @Deprecated) on a sample class is reported present, but its object is not built: getAnnotation gives null and getAnnotations leaves it out, each with a gap event. Annotations of the sample''s own types are read in full (DifferentialTest).'
+techniques: [limitation, annotations, reflection]
+fixture: dev.javabyte.guest.sim.JdkAnnotated
+stages:
+  - name: run
+    expect:
+      outcomes: [completed]
+      stdout: ['^present: true$', '^object: null$', '^count: 0$']
+      events:
+        - {category: gap, action: unsupported, where: {detail: 'annotation java\.lang\.Deprecated on interpreted class .*JdkAnnotated\$Old'}, because: 'the null is reported, never silent'}

@@ -51,7 +51,7 @@ and CI fails if the committed copy drifts from what the tool produces.
 
 | Test class | Tests | What it proves |
 | --- | --- | --- |
-| `DifferentialTest` | 6 | Language features, the JDK boundary, threads, stack-trace-keyed decryption, reflection, method handles, proxies and executors, and `clone()` and the atomic field updaters print exactly what a real JVM prints, with no gap events |
+| `DifferentialTest` | 7 | Language features, the JDK boundary, threads, stack-trace-keyed decryption, reflection, method handles, proxies and executors, run-time annotations on the sample's classes, and `clone()` and the atomic field updaters print exactly what a real JVM prints, with no gap events |
 | `BytecodeTest` | 8 | Bytecode the Java compiler never emits: every stack-shuffling form, JSR/RET, wide instructions, obfuscator-style `invokedynamic`, arrays cloned through `Object.clone` as Kotlin and shrinkers write it; and that unverifiable code becomes a `VerifyError`; type tests against JDK classes the analysis JDK lacks but the emulator answers for are not gaps |
 | `SimulatedCorpusTest` | 60 | Malware, limit and limitation scenarios (below) |
 | `LoaderTest` | 9 | Second stages are followed from `URLClassLoader` (network and file), `Lookup.defineClass` and `Unsafe.defineClass`; decoy archive entries, missing manifests, bare class files and directories |
@@ -199,6 +199,7 @@ lifted, its scenario fails and names the documentation to update.
 | `limitation-virtual-time` | Time is virtual | An hour of sleep passes at once on every clock |
 | `limitation-native-unbound` | Native code needs the bridge | `native.call`, result zero |
 | `limitation-native-missing-library` | A library must be on the virtual disk | `UnsatisfiedLinkError` |
+| `limitation-jdk-annotation` | Annotations of the sample's own types are read; a JDK annotation type on a sample class is present, but its object is not built | `gap.unsupported` |
 | `limitation-missing-class` | Missing libraries become phantoms, unless the code catches `NoClassDefFoundError` (`missing-class-expected`) | `gap.missing-class` |
 | `limitation-nested-jar` | Jars inside the jar are not mounted | Readable as data, classes not found |
 | `limitation-no-parallelism` | Threads are interleaved | Unsynchronised writers finish; the run is repeatable |

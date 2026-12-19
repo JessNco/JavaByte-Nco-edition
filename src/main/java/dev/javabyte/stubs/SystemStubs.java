@@ -246,7 +246,7 @@ final class SystemStubs {
                 case "equals":
                     return ctx.receiver == ctx.arg(0) ? 1 : 0;
                 default:
-                    return vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method");
+                    return vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method", ctx.args);
             }
         });
     }

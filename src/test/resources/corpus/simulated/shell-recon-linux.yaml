@@ -1,0 +1,18 @@
+description: On the Linux profile, commands wrapped in sh -c are answered as the plain commands are, and a script split by Runtime.exec(String) runs only its first word, as on a real system.
+techniques: [built-in-commands, linux-profile, sh-c, command-chain]
+fixture: dev.javabyte.guest.sim.ShellRecon
+stages:
+  - name: run
+    config:
+      environment: {os: linux}
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^user \[admin\]$'
+        - '^uid \[1000\]$'
+        - '^both \[admin \| Linux \| \S+\]$'
+        - '^split \[Linux\]$'
+      events:
+        - {category: process, action: exec, where: {matchedRule: '^built-in:id&uname&hostname$'}}
+      absent:
+        - {category: process, action: exec, where: {matchedRule: '^none'}}

@@ -1,0 +1,34 @@
+description: A sample written with java.nio.file downloads through a channel, walks folders with a FileVisitor and encrypts a file in place through a FileChannel, as on a real JVM.
+techniques: [nio-channel-download, walk-file-tree, directory-stream-glob, file-attributes, file-channel-in-place]
+fixture: dev.javabyte.guest.sim.FileCollector
+stages:
+  - name: run
+    config:
+      environment:
+        files:
+          - {path: 'C:\Users\admin\Documents\notes.txt', text: 'MEETING NOTES'}
+          - {path: 'C:\Users\admin\Documents\plan.docx', text: 'plan'}
+          - {path: 'C:\Users\admin\Documents\photo.png', text: 'not really a picture'}
+          - {path: 'C:\Users\admin\Documents\work\budget.txt', text: 'budget 2026'}
+          - {path: 'C:\Users\admin\Documents\cache\tmp.bin', text: 'skip me'}
+      network:
+        http:
+          - {url: 'cdn\.collector\.test/stage\.bin', bodyBase64: TVqQAAMAAAAEAAAA//8AALgAAAAAAAAAQAAAAAAAAAA=}
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^downloaded 32$'
+        - '^visited \[budget\.txt:11, notes\.txt:13, photo\.png:20, plan\.docx:4\]$'
+        - '^glob \[notes\.txt, plan\.docx\]$'
+        - '^large \[notes\.txt, photo\.png\]$'
+        - '^notes 13 file=true dated=true size=13$'
+        - '^after meeting.notes$'
+      events:
+        - {category: file, action: write, where: {path: 'stage\.bin$', size: '^32$', preview: '^hex:4d5a'}, because: the whole reply must reach the dropped file}
+        - {category: file, action: write, where: {path: 'notes\.txt$', size: '^13$', preview: '^meeting'}, because: a write through a FileChannel must be seen}
+        - {category: file, action: write, where: {path: 'README\.locked$', preview: '^pay up$'}}
+        - {category: file, action: list, where: {path: 'Documents\\work$'}}
+      absent:
+        - {category: file, action: list, where: {path: 'Documents\\cache$'}, because: the visitor skipped that folder}
+        - {category: file, action: write, where: {path: 'stage\.bin$', size: '^0$'}}
+      maxGaps: 0

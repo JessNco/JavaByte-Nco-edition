@@ -1,0 +1,19 @@
+description: What goes into an encrypting cipher and into a call that is not carried out is in the report - plaintext, generated IV, additional data, and the arguments of blocked and placeholder calls.
+techniques: [cipher-plaintext, generated-iv, gcm-aad, blocked-call-arguments, clipboard-swap]
+fixture: dev.javabyte.guest.sim.Exfiltrator
+stages:
+  - name: run
+    expect:
+      outcomes: [completed]
+      stdout: ['^sealed 35$', '^iv 16 out 32$', '^done$']
+      notPrinted: ['sample code ran']
+      events:
+        - {category: crypto, action: cipher-init, where: {algorithm: GCM, mode: encrypt, iv: '^6e6f6e63652d303030303031$', tagBits: '^96$'}}
+        - {category: crypto, action: cipher-aad, where: {preview: '^victim-7731$'}}
+        - {category: crypto, action: cipher-output, where: {algorithm: GCM, input: '^user=admin;pass=hunter2$'}, because: the plaintext of an encryption is the finding}
+        - {category: crypto, action: cipher-init, where: {algorithm: CBC, mode: encrypt, iv: '^[0-9a-f]{32}$'}, because: an IV the cipher chose is needed to decrypt what was sent}
+        - {category: crypto, action: cipher-output, where: {algorithm: CBC, input: '^wallet\.dat contents$'}}
+        - {category: policy, action: blocked, where: {member: 'StringSelection\.<init>', arguments: 'bc1qexampleattackerwallet'}}
+        - {category: policy, action: phantom-call, where: {method: 'Clipboard\.setContents'}}
+        - {category: policy, action: phantom-call, where: {method: 'Logger\.info', arguments: 'heartbeat'}, min: 8, max: 8, because: a loop of calls must not fill the category}
+        - {category: policy, action: phantom-call, where: {method: 'Logger\.log', arguments: 'Exfiltrator\$Loud@'}, because: an object of the sample's own class is named and never asked for its text}

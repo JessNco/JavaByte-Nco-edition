@@ -18,8 +18,8 @@ import javax.crypto.Cipher;
 import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.ChaCha20ParameterSpec;
 import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.PBEParameterSpec;
 
@@ -44,10 +44,12 @@ final class CryptoObservers {
 
     /** Installs this class's stubs on the machine; called once per run from {@code BuiltinStubs}. */
     static void install(VirtualMachine vm) {
-        vm.stubs.on("javax/crypto/Cipher", "init", CryptoObservers::recordInit);
         Budget budget = new Budget(Math.max(1, vm.config.limits.maxEventsPerCategory / 4));
-        vm.stubs.on("javax/crypto/Cipher", "doFinal", ctx -> recordOutput(ctx, null));
-        vm.stubs.on("javax/crypto/Cipher", "update", ctx -> recordOutput(ctx, budget));
+        Plaintexts plaintexts = new Plaintexts();
+        vm.stubs.on("javax/crypto/Cipher", "init", ctx -> recordInit(ctx, plaintexts));
+        vm.stubs.on("javax/crypto/Cipher", "doFinal", ctx -> recordOutput(ctx, null, plaintexts));
+        vm.stubs.on("javax/crypto/Cipher", "update", ctx -> recordOutput(ctx, budget, plaintexts));
+        vm.stubs.on("javax/crypto/Cipher", "updateAAD", ctx -> recordAad(ctx, budget));
         vm.stubs.on("javax/crypto/SecretKeyFactory", "generateSecret", CryptoObservers::recordDerivation);
         vm.stubs.on("javax/crypto/CipherInputStream", "<init>", CryptoObservers::recordingStream);
 
@@ -73,38 +75,138 @@ final class CryptoObservers {
     }
 
     /**
-     * {@code Cipher.init}: the key, the IV when the parameters carry one, and for a
-     * password-based cipher the salt and iteration count that turn the password into the key.
+     * {@code Cipher.init}: the key, the IV or nonce, and for a password-based cipher the salt and
+     * iteration count that turn the password into the key. The IV is asked of the cipher
+     * itself once it is initialised, which covers every way of supplying one: a parameter
+     * spec of any kind, an {@code AlgorithmParameters} object, or none at all, when the
+     * cipher makes its own and the sample sends it along with the data.
      */
-    private static Object recordInit(CallContext ctx) {
+    private static Object recordInit(CallContext ctx, Plaintexts plaintexts) {
         VirtualMachine vm = ctx.vm;
         Object result = ctx.proceed();
         Cipher cipher = (Cipher) ctx.receiver;
         String key = ctx.argCount() > 1 && ctx.arg(1) instanceof Key k && k.getEncoded() != null
                 ? HexFormat.of().formatHex(k.getEncoded()) : null;
-        String iv = null;
-        if (ctx.argCount() > 2 && ctx.arg(2) instanceof IvParameterSpec spec) {
-            iv = HexFormat.of().formatHex(spec.getIV());
-        } else if (ctx.argCount() > 2 && ctx.arg(2) instanceof GCMParameterSpec spec) {
-            iv = HexFormat.of().formatHex(spec.getIV());
-        }
+        byte[] ivBytes = cipher.getIV();
+        String iv = ivBytes == null ? null : HexFormat.of().formatHex(ivBytes);
+        Object spec = ctx.argCount() > 2 ? ctx.arg(2) : null;
         // Opmode 1 is ENCRYPT_MODE, 2 is DECRYPT_MODE.
         String mode = ctx.intArg(0) == Cipher.ENCRYPT_MODE ? "encrypt" : ctx.intArg(0) == Cipher.DECRYPT_MODE ? "decrypt" : "mode " + ctx.intArg(0);
-        if (ctx.argCount() > 2 && ctx.arg(2) instanceof PBEParameterSpec pbe) {
+        plaintexts.started(cipher, ctx.intArg(0) == Cipher.ENCRYPT_MODE);
+        if (spec instanceof PBEParameterSpec pbe) {
             // A password-based cipher: the key above is the password, and the real key
             // comes from it with this salt and iteration count.
-            if (pbe.getParameterSpec() instanceof IvParameterSpec spec) {
-                iv = HexFormat.of().formatHex(spec.getIV());
-            }
             String salt = HexFormat.of().formatHex(pbe.getSalt());
             vm.events.addOnce(cipher.getAlgorithm() + key + iv + mode + salt + pbe.getIterationCount(), "crypto", "cipher-init",
                     "algorithm", cipher.getAlgorithm(), "mode", mode, "key", key, "iv", iv,
                     "salt", salt, "iterations", pbe.getIterationCount());
             return result;
         }
-        vm.events.addOnce(cipher.getAlgorithm() + key + iv + mode, "crypto", "cipher-init",
-                "algorithm", cipher.getAlgorithm(), "mode", mode, "key", key, "iv", iv);
+        // What decryption needs besides key and IV: the length of a GCM tag, and the block
+        // counter a ChaCha20 stream starts from.
+        Integer tagBits = spec instanceof GCMParameterSpec gcm ? gcm.getTLen() : gcmTagBits(cipher);
+        Integer counter = spec instanceof ChaCha20ParameterSpec chacha ? chacha.getCounter() : null;
+        vm.events.addOnce(cipher.getAlgorithm() + key + iv + mode + tagBits + counter, "crypto", "cipher-init",
+                "algorithm", cipher.getAlgorithm(), "mode", mode, "key", key, "iv", iv,
+                "tagBits", tagBits, "counter", counter);
         return result;
+    }
+
+    /** The tag length of a GCM cipher that was given its parameters in another form than the spec; null for any other. */
+    private static Integer gcmTagBits(Cipher cipher) {
+        if (!cipher.getAlgorithm().toUpperCase(java.util.Locale.ROOT).contains("GCM")) {
+            return null;
+        }
+        try {
+            return cipher.getParameters().getParameterSpec(GCMParameterSpec.class).getTLen();
+        } catch (java.security.GeneralSecurityException | RuntimeException notGcm) {
+            return null;
+        }
+    }
+
+    /**
+     * {@code Cipher.updateAAD}: the additional data a GCM or ChaCha20-Poly1305 message is
+     * authenticated with. It is not in the output, and decryption fails without it.
+     */
+    private static Object recordAad(CallContext ctx, Budget budget) {
+        byte[] data = Plaintexts.input(ctx);
+        Object result = ctx.proceed();
+        if (data != null && data.length > 0) {
+            budget.record(ctx.vm, "aad:" + VirtualMachine.sha256(data), "cipher-aad",
+                    "algorithm", ((Cipher) ctx.receiver).getAlgorithm(), "size", data.length,
+                    "preview", Values.preview(data, previewLength(ctx)));
+        }
+        return result;
+    }
+
+    /**
+     * What each encrypting cipher has been given since it was initialised or last finished, up
+     * to the preview length: the data a sample is about to send or to hold to ransom, which is
+     * otherwise seen only as ciphertext. Nothing is kept for a decrypting cipher, whose input
+     * is the ciphertext and whose output is already the finding. Kept weakly, like
+     * {@link Inputs}.
+     */
+    private static final class Plaintexts {
+        private final Map<Object, Inputs.Feed> feeds = Collections.synchronizedMap(new WeakHashMap<>());
+
+        /** {@code init}: earlier input belongs to an earlier message, and only encryption is followed. */
+        void started(Cipher cipher, boolean encrypting) {
+            feeds.remove(cipher);
+            if (encrypting) {
+                feeds.put(cipher, new Inputs.Feed());
+            }
+        }
+
+        /**
+         * The input bytes of an {@code update}, {@code doFinal} or {@code updateAAD} call, or
+         * null if the call carries none or its arguments are not valid (the JDK then throws).
+         * A lone array with one number after it is {@code doFinal(output, offset)}: no input.
+         */
+        static byte[] input(CallContext ctx) {
+            if (ctx.argCount() >= 1 && ctx.arg(0) instanceof ByteBuffer buffer) {
+                ByteBuffer copy = buffer.duplicate();
+                byte[] data = new byte[copy.remaining()];
+                copy.get(data);
+                return data;
+            }
+            if (ctx.argCount() == 0 || !(ctx.arg(0) instanceof byte[] data)) {
+                return null;
+            }
+            if (ctx.argCount() == 1) {
+                return data;
+            }
+            if (ctx.argCount() < 3 || !(ctx.arg(1) instanceof Integer) || !(ctx.arg(2) instanceof Integer)) {
+                return null;
+            }
+            int offset = ctx.intArg(1);
+            int length = ctx.intArg(2);
+            return offset < 0 || length < 0 || length > data.length - offset
+                    ? null : Arrays.copyOfRange(data, offset, offset + length);
+        }
+
+        /** Adds one call's input; returns it if this cipher is encrypting, else null. */
+        byte[] add(CallContext ctx, byte[] data) {
+            Inputs.Feed feed = feeds.get(ctx.receiver);
+            if (feed == null || data == null) {
+                return null;
+            }
+            int room = Math.max(0, Math.min(data.length, previewLength(ctx) - feed.kept.size()));
+            feed.kept.write(data, 0, room);
+            feed.size += data.length;
+            return data;
+        }
+
+        /** {@code doFinal}: everything this message was made of, as a preview; the next starts empty. */
+        String finished(CallContext ctx) {
+            Inputs.Feed feed = feeds.get(ctx.receiver);
+            if (feed == null) {
+                return null;
+            }
+            feeds.put(ctx.receiver, new Inputs.Feed());
+            byte[] kept = feed.kept.toByteArray();
+            return feed.size == 0 ? null
+                    : Values.preview(kept, kept.length) + (feed.size > kept.length ? "...(" + feed.size + " bytes)" : "");
+        }
     }
 
     /** {@code trace.previewLength}: how many characters or bytes of a value an event shows. */
@@ -145,19 +247,26 @@ final class CryptoObservers {
     /**
      * The result of {@code Cipher.doFinal}, or of {@code Cipher.update} when {@code partial} is
      * given: one block of a longer stream, marked as such and counted against that budget.
+     * When the cipher is encrypting, the event also has {@code input}: the plaintext, for
+     * {@code doFinal} all of it since the message began, for {@code update} that call's part.
      * Only the forms that return the bytes are recorded, not those that fill the caller's array.
      */
-    private static Object recordOutput(CallContext ctx, Budget partial) {
-        Object result = ctx.proceed();
+    private static Object recordOutput(CallContext ctx, Budget partial, Plaintexts plaintexts) {
+        byte[] given = Plaintexts.input(ctx);
+        Object result = ctx.proceed(); // invalid arguments throw here, before anything is kept
+        byte[] plain = plaintexts.add(ctx, given);
+        String input = partial == null ? plaintexts.finished(ctx)
+                : plain == null || plain.length == 0 ? null : Values.preview(plain, previewLength(ctx));
         if (result instanceof byte[] output && output.length > 0) {
             String algorithm = ((Cipher) ctx.receiver).getAlgorithm();
             String preview = Values.preview(output, previewLength(ctx));
             if (partial == null) {
                 ctx.vm.events.addOnce("out:" + VirtualMachine.sha256(output), "crypto", "cipher-output",
-                        "algorithm", algorithm, "size", output.length, "preview", preview);
+                        "algorithm", algorithm, "size", output.length, "preview", preview, "input", input);
             } else if (!partial.spent()) {
                 partial.record(ctx.vm, "part:" + VirtualMachine.sha256(output), "cipher-output",
-                        "algorithm", algorithm, "size", output.length, "preview", preview, "partial", true);
+                        "algorithm", algorithm, "size", output.length, "preview", preview, "partial", true,
+                        "input", input);
             }
         }
         return result;
@@ -243,7 +352,7 @@ final class CryptoObservers {
         }
 
         /** The start of what one digest or MAC was fed, and how much it was fed in all. */
-        private static final class Feed {
+        static final class Feed {
             final ByteArrayOutputStream kept = new ByteArrayOutputStream();
             long size;
         }

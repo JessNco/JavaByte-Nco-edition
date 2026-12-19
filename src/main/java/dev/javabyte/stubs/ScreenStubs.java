@@ -37,7 +37,7 @@ final class ScreenStubs {
             case "sync", "beep" -> null;
             case "getClass" -> SystemStubs.classOf(vm, ctx.receiver);
             case "hashCode", "equals", "toString" -> ctx.proceed();
-            default -> vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method");
+            default -> vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method", ctx.args);
         });
         vm.stubs.onClass("java/awt/GraphicsEnvironment", ctx -> switch (ctx.name) {
             case "getLocalGraphicsEnvironment" -> screen.environment;
@@ -76,7 +76,7 @@ final class ScreenStubs {
         return switch (ctx.name) {
             case "getClass" -> SystemStubs.classOf(vm, ctx.receiver);
             case "hashCode", "equals", "toString" -> ctx.proceed();
-            default -> vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method");
+            default -> vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method", ctx.args);
         };
     }
 

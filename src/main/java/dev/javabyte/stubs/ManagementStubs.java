@@ -121,7 +121,7 @@ final class ManagementStubs {
                 case "allProcesses":
                     return vm.env.machine.processes().stream().map(p -> bean(vm, Bean.PROCESS_HANDLE, p.pid())).toList().stream();
                 default:
-                    return vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method");
+                    return vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method", ctx.args);
             }
         });
     }
@@ -133,7 +133,7 @@ final class ManagementStubs {
                 return objectMethod(ctx);
             }
             Object value = answer(vm, kind, pidOf(ctx), ctx.name);
-            return value != UNKNOWN ? toGuest(value, ctx.desc) : vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method");
+            return value != UNKNOWN ? toGuest(value, ctx.desc) : vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method", ctx.args);
         });
     }
 
@@ -195,7 +195,7 @@ final class ManagementStubs {
                 }
             }
         }
-        return vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method");
+        return vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method", ctx.args);
     }
 
     /** Builds a proxy for one bean, implementing whichever of its interfaces the host has. */

@@ -124,7 +124,7 @@ which may be 0.
 | `screenHeight` | `1080` | Screen height reported by `java.awt.Toolkit` and `GraphicsEnvironment` |
 | `processId` | `6732` | The sample's own process id; programs it starts get higher ids |
 | `jvmArguments` | `[]` | Options `RuntimeMXBean.getInputArguments` reports, such as `-agentlib:jdwp` to trigger debugger checks |
-| `builtInCommands` | `true` | Answer whoami, hostname, ver, echo, tasklist, wmic, systeminfo, ipconfig and getmac (whoami, hostname, uname, id and nproc on Linux) from the pretend machine when no `processes` rule matches |
+| `builtInCommands` | `true` | Answer whoami, hostname, ver, echo, chcp, tasklist, wmic, systeminfo, ipconfig, getmac, `reg query` of the keys that identify a machine and PowerShell one-liners for the same facts (whoami, hostname, uname, id and nproc on Linux) from the pretend machine when no `processes` rule matches |
 
 With `clockStart` and `randomSeed` both fixed, two runs of the same sample with the same config
 give the same report. By default only the clock differs between runs: it starts at the real
@@ -242,7 +242,14 @@ No process is ever started. Each rule supplies the output for launches whose joi
 line contains a match for `command` (a regular expression): `stdout`, `stderr`, `exitCode`.
 When no rule matches and `environment.builtInCommands` is on, common system commands are
 answered from the simulated machine and the event's `matchedRule` is `built-in:<program>`.
-Anything else prints nothing and exits with 0.
+They are understood as samples write them: wrapped in `cmd /c` (`sh -c` on Linux), with
+`2>nul`, `>nul` or `2>&1`, chained with `&` and `&&` (`;` on Linux), and piped through `find`
+or `findstr`. `reg query` knows the machine GUID under `Cryptography`, the Windows version
+key and the BIOS and processor descriptions; PowerShell is answered for one property of a WMI
+class (`(Get-CimInstance Win32_X).Prop`, or piped to `Select-Object -ExpandProperty`), an
+`$env:` variable, the machine or user name, and any of the programs above. A line is answered
+only if every command in it is known. Anything else (output sent to a file, other programs,
+an encoded PowerShell command) prints nothing and exits with 0; give it a rule.
 
 What the sample writes to a launched process's standard input is recorded as `process.stdin`
 events, with the bytes saved under `processes/`.

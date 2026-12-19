@@ -61,7 +61,7 @@ public final class CallContext {
     public Object proceedAs(String otherName, String otherDesc, Object[] otherArgs) {
         boolean constructor = "<init>".equals(otherName);
         if (dev.javabyte.vm.InvocationRouter.refusesParameters(owner, otherDesc)) {
-            Object neutral = vm.router.blocked(owner, otherName, otherDesc, constructor ? "constructor" : "method");
+            Object neutral = vm.router.blocked(owner, otherName, otherDesc, constructor ? "constructor" : "method", otherArgs);
             return constructor ? new dev.javabyte.model.PhantomObject(owner) : neutral;
         }
         return constructor

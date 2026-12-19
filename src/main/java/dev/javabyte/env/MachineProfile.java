@@ -143,6 +143,8 @@ public final class MachineProfile {
     public final String serialNumber;
     /** The SMBIOS system UUID. */
     public final String systemUuid;
+    /** The GUID Windows gives each installation, kept in the registry under Cryptography. */
+    public final String machineGuid;
     /** The machine's security identifier prefix; the user's SID is this plus {@code -1001}. */
     public final String machineSid;
     /** The serial number of volume C: as eight hex digits, as {@code wmic} prints it. */
@@ -193,6 +195,9 @@ public final class MachineProfile {
         this.serialNumber = serviceTag(seed);
         this.systemUuid = String.format("4C4C4544-00%02X-%02X10-80%02X-%02X%02X%02X%02X%02X%02X", seed[0] & 0xFF, seed[1] & 0xFF,
                 seed[2] & 0xFF, seed[3] & 0xFF, seed[4] & 0xFF, seed[5] & 0xFF, seed[6] & 0xFF, seed[7] & 0xFF, seed[8] & 0xFF);
+        byte[] guid = digest("machine-guid:" + hostName);
+        this.machineGuid = java.util.HexFormat.of().formatHex(guid, 0, 16)
+                .replaceFirst("(.{8})(.{4})(.{4})(.{4})(.{12})", "$1-$2-$3-$4-$5");
         this.machineSid = "S-1-5-21-" + unsigned(seed, 9) + "-" + unsigned(seed, 13) + "-" + unsigned(seed, 17);
         this.volumeSerial = String.format("%02X%02X%02X%02X", seed[21] & 0xFF, seed[22] & 0xFF, seed[23] & 0xFF, seed[24] & 0xFF);
         this.productId = String.format("00330-80000-00000-AA%03d", ((seed[25] & 0xFF) << 2 | seed[26] & 0x3) % 1000);

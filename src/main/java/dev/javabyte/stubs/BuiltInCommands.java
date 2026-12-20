@@ -27,9 +27,12 @@ import java.util.regex.Pattern;
  * answered here, from the {@link MachineProfile}, in the layout the real programs use, so that
  * parsers written against real output work.
  *
- * <p>Commands may be wrapped in {@code cmd /c} and piped through {@code find} or
- * {@code findstr}. Anything else (redirection, chains with {@code &&}, other programs) is not
- * recognised, and the caller falls back to empty output.
+ * <p>Commands are understood the way samples write them: wrapped in {@code cmd /c} (or
+ * {@code sh -c} on Linux), with output sent to {@code nul}, chained with {@code &} and
+ * {@code &&}, piped through {@code find} or {@code findstr}, or asked of PowerShell and the
+ * registry ({@link #powershell}, {@link #reg}). A line is answered only if every command in
+ * it is known. Anything else (redirection to a file, other programs) is not recognised, and
+ * the caller falls back to empty output, which the report marks as such.
  */
 final class BuiltInCommands {
 
@@ -50,29 +53,168 @@ final class BuiltInCommands {
     private static final Pattern SHELL = Pattern.compile(
             "(?i)^\"?(?:[a-z]:\\\\windows\\\\system32\\\\)?cmd(?:\\.exe)?\"?\\s+/[ck]\\s+(.*)$");
 
+    /** A Unix shell, by any of the paths it is launched by. */
+    private static final Pattern UNIX_SHELL = Pattern.compile("(?:(?:/usr)?/bin/)?(?:sh|bash|dash)");
+
     /**
-     * Answers a command line, or returns null if it is not one of the built-in commands.
+     * Answers a command, or returns null if any part of it is not one of the built-in commands.
      *
-     * @param ownPid the process id given to this launch, which {@code tasklist} lists
+     * @param launched the command as the sample gave it: one element for
+     *                 {@code Runtime.exec(String)}, the arguments for the array forms
+     * @param ownPid   the process id given to this launch, which {@code tasklist} lists
      */
-    static Answer answer(VirtualMachine vm, String line, long ownPid) {
-        String inner = line.trim();
-        Matcher shell = SHELL.matcher(inner);
-        if (shell.matches()) {
-            inner = shell.group(1).trim();
-            if (inner.length() > 1 && inner.startsWith("\"") && inner.endsWith("\"")) {
-                inner = inner.substring(1, inner.length() - 1).trim();
+    static Answer answer(VirtualMachine vm, List<String> launched, long ownPid) {
+        String inner = String.join(" ", launched).trim();
+        if (!vm.env.machine.windows) {
+            // Without a shell nothing reads &&, | or > as anything but an argument.
+            List<String> words = launched.size() == 1 ? List.of(inner.split("\\s+")) : launched;
+            if (words.size() < 3 || !UNIX_SHELL.matcher(words.get(0)).matches() || !words.get(1).equals("-c")) {
+                return inner.matches(".*[<>&|;].*") ? null : run(vm, tokens(inner), ownPid);
+            }
+            // The script is the one argument after -c. Runtime.exec(String) splits at every
+            // space, quotes or not, so there "sh -c uname -a" runs plain uname, as on a
+            // real system.
+            inner = words.get(2);
+        } else {
+            Matcher shell = SHELL.matcher(inner);
+            if (shell.matches()) {
+                inner = shell.group(1).trim();
+                if (inner.length() > 1 && inner.startsWith("\"") && inner.endsWith("\"")) {
+                    inner = inner.substring(1, inner.length() - 1).trim();
+                }
+            } else if (program(tokens(inner).stream().findFirst().orElse("")).matches("powershell|pwsh")) {
+                // Launched directly, the whole line is PowerShell's: a | in it is its own.
+                return run(vm, tokens(inner), ownPid);
+            } else if (inner.matches(".*[<>&].*")) {
+                return null; // no shell: a redirection or & is an argument the program rejects
             }
         }
-        if (inner.isEmpty() || inner.matches(".*[<>&].*")) {
+        List<Chained> script = parse(inner, vm.env.machine.windows);
+        if (script == null) {
             return null;
         }
-        String[] stages = inner.split("\\|");
-        Answer answer = run(vm, tokens(stages[0]), ownPid);
-        for (int i = 1; i < stages.length && answer != null; i++) {
-            answer = filter(answer, tokens(stages[i]));
+        List<String> programs = new ArrayList<>();
+        StringBuilder stdout = new StringBuilder();
+        StringBuilder stderr = new StringBuilder();
+        int exitCode = 0;
+        for (Chained command : script) {
+            if (command.onlyAfterSuccess && exitCode != 0) {
+                continue;
+            }
+            Answer answer = run(vm, tokens(command.stages.get(0).toString()), ownPid);
+            for (int i = 1; i < command.stages.size() && answer != null; i++) {
+                answer = vm.env.machine.windows ? filter(answer, tokens(command.stages.get(i).toString())) : null;
+            }
+            if (answer == null) {
+                return null;
+            }
+            programs.add(answer.command());
+            stdout.append(command.dropOutput ? "" : answer.stdout());
+            String errors = command.dropErrors ? "" : answer.stderr();
+            if (!command.errorsToOutput) {
+                stderr.append(errors);
+            } else if (!command.dropOutput) {
+                stdout.append(errors); // 2>&1: errors go wherever the output goes
+            }
+            exitCode = answer.exitCode();
         }
-        return answer;
+        return programs.isEmpty() ? null : new Answer(String.join("&", programs), stdout.toString(), stderr.toString(), exitCode);
+    }
+
+    /** One command of a shell line: its pipeline, where its output goes, and how it is joined to the one before. */
+    private static final class Chained {
+        final List<StringBuilder> stages = new ArrayList<>(List.of(new StringBuilder()));
+        /** Follows {@code &&}: runs only if the command before it succeeded. */
+        boolean onlyAfterSuccess;
+        boolean dropOutput;
+        boolean dropErrors;
+        boolean errorsToOutput;
+
+        void append(char c) {
+            stages.get(stages.size() - 1).append(c);
+        }
+
+        boolean blank(int stage) {
+            return stages.get(stage).toString().isBlank();
+        }
+    }
+
+    /** A redirection to the null device or to another of the command's own streams, at the start of the text. */
+    private static final Pattern REDIRECTION = Pattern.compile("(?i)^([12]?)>>?\\s*(&[12]|nul:?(?![\\w.])|/dev/null(?![\\w./]))");
+
+    /**
+     * Splits a shell line into its commands: at {@code &} and {@code &&} for cmd, at
+     * {@code ;} and {@code &&} for a Unix shell, each into its {@code |} stages, with
+     * redirections to the null device taken off. Quoted text is left alone, and so is a
+     * character after cmd's {@code ^}.
+     *
+     * @return null if the line uses something not modelled: a file as input or output,
+     *         {@code ||}, a Unix background {@code &}
+     */
+    private static List<Chained> parse(String line, boolean windows) {
+        List<Chained> commands = new ArrayList<>();
+        Chained current = new Chained();
+        boolean quoted = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '"') {
+                quoted = !quoted;
+            }
+            if (quoted || c == '"') {
+                current.append(c);
+                continue;
+            }
+            if (windows && c == '^' && i + 1 < line.length()) {
+                current.append(line.charAt(++i));
+                continue;
+            }
+            // "2>nul" is a redirection; in "abc2>nul" the 2 belongs to the word before.
+            boolean wordBefore = Character.isDigit(c) && i > 0 && !Character.isWhitespace(line.charAt(i - 1));
+            boolean handle = Character.isDigit(c) && !wordBefore && i + 1 < line.length() && line.charAt(i + 1) == '>';
+            if (handle && c != '1' && c != '2') {
+                return null; // another handle (3>nul): not one a sample's reader sees
+            }
+            Matcher redirection = c == '>' || handle ? REDIRECTION.matcher(line).region(i, line.length()) : null;
+            if (redirection != null && redirection.find()) {
+                boolean errors = redirection.group(1).equals("2");
+                String target = redirection.group(2).toLowerCase(Locale.ROOT);
+                if (target.equals("&1") && errors) {
+                    current.errorsToOutput = true;
+                } else if (target.startsWith("&")) {
+                    return null; // output joined to the error stream: nothing a sample reads
+                } else if (errors) {
+                    current.dropErrors = true;
+                } else {
+                    current.dropOutput = true;
+                }
+                i = redirection.end() - 1;
+            } else if (c == '<' || c == '>') {
+                return null;
+            } else if (c == '|') {
+                if (i + 1 < line.length() && line.charAt(i + 1) == '|') {
+                    return null;
+                }
+                current.stages.add(new StringBuilder());
+            } else if (c == '&' || c == ';' && !windows) {
+                boolean both = c == '&' && i + 1 < line.length() && line.charAt(i + 1) == '&';
+                if (c == '&' && !both && !windows) {
+                    return null;
+                }
+                commands.add(current);
+                current = new Chained();
+                current.onlyAfterSuccess = both;
+                i += both ? 1 : 0;
+            } else {
+                current.append(c);
+            }
+        }
+        commands.add(current);
+        // "a & " and "a ;" end with an empty command, which a shell ignores.
+        if (commands.get(commands.size() - 1).stages.size() == 1 && commands.get(commands.size() - 1).blank(0)) {
+            commands.remove(commands.size() - 1);
+        }
+        boolean emptyStage = commands.stream().anyMatch(command -> command.stages.stream().anyMatch(stage -> stage.toString().isBlank()));
+        return quoted || emptyStage || commands.isEmpty() ? null : commands;
     }
 
     /** One command without pipes. */
@@ -89,8 +231,7 @@ final class BuiltInCommands {
                 case "whoami" -> ok(program, machine.userName + "\n");
                 case "hostname" -> ok(program, machine.hostName + "\n");
                 case "nproc" -> ok(program, machine.processors + "\n");
-                case "id" -> ok(program, "uid=1000(" + machine.userName + ") gid=1000(" + machine.userName + ") groups=1000("
-                        + machine.userName + "),4(adm),24(cdrom),27(sudo),30(dip),46(plugdev)\n");
+                case "id" -> id(machine, args);
                 case "uname" -> ok(program, uname(vm, flags) + "\n");
                 default -> null;
             };
@@ -99,6 +240,9 @@ final class BuiltInCommands {
             case "whoami" -> ok(program, flags.contains("/user") || flags.contains("/all") ? whoamiUser(machine)
                     : machine.qualifiedUser() + CRLF);
             case "hostname" -> ok(program, machine.hostName + CRLF);
+            case "chcp" -> ok(program, "Active code page: " + (args.isEmpty() ? "437" : args.get(0)) + CRLF);
+            case "reg" -> reg(machine, args);
+            case "powershell", "pwsh" -> powershell(vm, args, ownPid);
             case "ver" -> ok(program, CRLF + "Microsoft Windows [Version " + MachineProfile.OS_FULL_VERSION + "]" + CRLF);
             case "echo" -> ok(program, expand(vm, String.join(" ", args)) + CRLF);
             case "tasklist" -> tasklist(machine, args, ownPid);
@@ -108,6 +252,166 @@ final class BuiltInCommands {
             case "getmac" -> ok(program, getmac(machine, flags));
             default -> null;
         };
+    }
+
+    /** {@code id}: the whole line, or the one number or name its options pick. */
+    private static Answer id(MachineProfile machine, List<String> args) {
+        String options = String.join("", args).replace("-", "");
+        return switch (options) {
+            case "" -> ok("id", "uid=1000(" + machine.userName + ") gid=1000(" + machine.userName + ") groups=1000("
+                    + machine.userName + "),4(adm),24(cdrom),27(sudo),30(dip),46(plugdev)\n");
+            case "u", "g" -> ok("id", "1000\n");
+            case "un", "nu", "gn", "ng" -> ok("id", machine.userName + "\n");
+            default -> null;
+        };
+    }
+
+    // ---------------------------------------------------------------- reg query
+
+    /**
+     * {@code reg query KEY [/v NAME]} for the keys samples read to tell machines apart or to
+     * name the system: the machine GUID, the Windows version and the hardware descriptions.
+     * A value of such a key that is not listed here is reported missing, as reg does; any
+     * other key is not answered, since the emulator cannot say what a real machine holds there.
+     */
+    private static Answer reg(MachineProfile machine, List<String> args) {
+        if (args.size() < 2 || !args.get(0).equalsIgnoreCase("query")) {
+            return null;
+        }
+        String key = args.get(1).replaceAll("\\\\+$", "");
+        int slash = key.indexOf('\\');
+        String hive = (slash < 0 ? key : key.substring(0, slash)).toUpperCase(Locale.ROOT);
+        hive = hive.equals("HKLM") ? "HKEY_LOCAL_MACHINE" : hive;
+        key = hive + (slash < 0 ? "" : key.substring(slash));
+        Map<String, String[]> values = registry(machine).get(key.toLowerCase(Locale.ROOT));
+        if (values == null) {
+            return null;
+        }
+        String wanted = null;
+        for (int i = 2; i < args.size(); i++) {
+            if (args.get(i).equalsIgnoreCase("/v") && i + 1 < args.size()) {
+                wanted = args.get(++i);
+            } else if (!args.get(i).toLowerCase(Locale.ROOT).startsWith("/reg:")) {
+                return null; // /s, /f, /ve and the like
+            }
+        }
+        StringBuilder out = new StringBuilder(CRLF).append(key).append(CRLF);
+        boolean found = false;
+        for (Map.Entry<String, String[]> value : values.entrySet()) {
+            if (wanted == null || value.getKey().equalsIgnoreCase(wanted)) {
+                out.append("    ").append(value.getKey()).append("    ").append(value.getValue()[0]).append("    ")
+                        .append(value.getValue()[1]).append(CRLF);
+                found = true;
+            }
+        }
+        return found ? ok("reg", out.append(CRLF).toString())
+                : new Answer("reg", "", "ERROR: The system was unable to find the specified registry key or value." + CRLF, 1);
+    }
+
+    /** The registry keys {@link #reg} knows, by lower-case path: each value's name, type and data. */
+    private static Map<String, Map<String, String[]>> registry(MachineProfile machine) {
+        Map<String, Map<String, String[]>> keys = new LinkedHashMap<>();
+        Map<String, String[]> cryptography = new LinkedHashMap<>();
+        cryptography.put("MachineGuid", text(machine.machineGuid));
+        keys.put("hkey_local_machine\\software\\microsoft\\cryptography", cryptography);
+        Map<String, String[]> version = new LinkedHashMap<>();
+        version.put("CurrentBuild", text(MachineProfile.OS_BUILD));
+        version.put("CurrentBuildNumber", text(MachineProfile.OS_BUILD));
+        version.put("CurrentVersion", text("6.3"));
+        version.put("DisplayVersion", text("22H2"));
+        version.put("EditionID", text("Professional"));
+        version.put("InstallDate", new String[] {"REG_DWORD", "0x" + Long.toHexString(machine.installTime / 1000)});
+        version.put("ProductId", text(machine.productId));
+        version.put("ProductName", text(MachineProfile.OS_CAPTION.replace("Microsoft ", "")));
+        version.put("RegisteredOwner", text(machine.userName));
+        keys.put("hkey_local_machine\\software\\microsoft\\windows nt\\currentversion", version);
+        Map<String, String[]> bios = new LinkedHashMap<>();
+        bios.put("BIOSVersion", text(MachineProfile.BIOS_VERSION));
+        bios.put("SystemManufacturer", text(machine.manufacturer));
+        bios.put("SystemProductName", text(machine.model));
+        keys.put("hkey_local_machine\\hardware\\description\\system\\bios", bios);
+        Map<String, String[]> processor = new LinkedHashMap<>();
+        processor.put("Identifier", text(MachineProfile.CPU_IDENTIFIER.replace(", GenuineIntel", "")));
+        processor.put("ProcessorNameString", text(MachineProfile.CPU_NAME));
+        processor.put("VendorIdentifier", text("GenuineIntel"));
+        processor.put("~MHz", new String[] {"REG_DWORD", "0x" + Integer.toHexString(MachineProfile.CPU_MHZ)});
+        keys.put("hkey_local_machine\\hardware\\description\\system\\centralprocessor\\0", processor);
+        return keys;
+    }
+
+    private static String[] text(String data) {
+        return new String[] {"REG_SZ", data};
+    }
+
+    // ---------------------------------------------------------------- powershell
+
+    private static final String WMI_QUERY = "(?:Get-WmiObject|gwmi|Get-CimInstance|gcim)\\s+(?:-Class(?:Name)?\\s+)?Win32_(\\w+)";
+    /** {@code (Get-WmiObject Win32_X).Property} */
+    private static final Pattern WMI_MEMBER = Pattern.compile("(?i)^\\(\\s*" + WMI_QUERY + "\\s*\\)\\.(\\w+)$");
+    /** {@code Get-WmiObject Win32_X | Select-Object -ExpandProperty Property} */
+    private static final Pattern WMI_EXPAND = Pattern.compile(
+            "(?i)^" + WMI_QUERY + "\\s*\\|\\s*(?:Select-Object|select)\\s+-Expand(?:Property)?\\s+(\\w+)$");
+
+    /**
+     * {@code powershell [options] -Command SCRIPT} for the one-liners samples use in place of
+     * wmic: one property of a WMI class, an environment variable, the machine or user name,
+     * or one of the programs answered here. Any other script is not answered; an encoded
+     * command is left as it is, for the analyst to decode.
+     */
+    private static Answer powershell(VirtualMachine vm, List<String> args, long ownPid) {
+        int i = 0;
+        for (; i < args.size() && args.get(i).startsWith("-"); i++) {
+            String option = args.get(i).toLowerCase(Locale.ROOT);
+            if (option.equals("-command") || option.equals("-c")) {
+                i++;
+                break;
+            }
+            if (option.matches("-(executionpolicy|ep|ex|exec|windowstyle|w|win|inputformat|outputformat)")) {
+                i++; // these take a value
+            } else if (!option.matches("-(noprofile|nop|noninteractive|noni|nologo|nol|sta|mta)")) {
+                return null;
+            }
+        }
+        if (i >= args.size()) {
+            return null;
+        }
+        String script = String.join(" ", args.subList(i, args.size())).trim().replaceAll(";\\s*$", "");
+        MachineProfile machine = vm.env.machine;
+        Matcher wmi = WMI_MEMBER.matcher(script);
+        if (wmi.matches() || (wmi = WMI_EXPAND.matcher(script)).matches()) {
+            String wmiClass = ALIASES.get(wmi.group(1).toLowerCase(Locale.ROOT));
+            String property = wmi.group(2);
+            StringBuilder out = new StringBuilder();
+            for (Map<String, String> instance : wmiClass == null ? List.<Map<String, String>>of() : instances(vm, wmiClass)) {
+                String value = instance.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase(property))
+                        .map(Map.Entry::getValue).findFirst().orElse(null);
+                if (value == null) {
+                    return null;
+                }
+                out.append(value).append(CRLF);
+            }
+            return out.length() == 0 ? null : ok("powershell", out.toString());
+        }
+        Matcher variable = Pattern.compile("(?i)^\\$env:(\\w+)$").matcher(script);
+        if (variable.matches()) {
+            return ok("powershell", vm.env.variables.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase(variable.group(1)))
+                    .map(Map.Entry::getValue).findFirst().orElse("") + CRLF);
+        }
+        Matcher name = Pattern.compile("(?i)^\\[(?:System\\.)?Environment\\]::(MachineName|UserName)$").matcher(script);
+        if (name.matches()) {
+            return ok("powershell", (name.group(1).equalsIgnoreCase("UserName") ? machine.userName : machine.hostName) + CRLF);
+        }
+        // A program run from PowerShell prints what it prints anywhere; a script that is more
+        // than one plain command is PowerShell's own language.
+        if (script.matches(".*[|;&<>(){}$`%'].*")) {
+            return null;
+        }
+        List<String> command = tokens(script);
+        if (command.isEmpty() || program(command.get(0)).matches("powershell|pwsh")) {
+            return null;
+        }
+        Answer answer = run(vm, command, ownPid);
+        return answer == null ? null : new Answer("powershell:" + answer.command(), answer.stdout(), answer.stderr(), answer.exitCode());
     }
 
     private static Answer ok(String program, String stdout) {
@@ -172,6 +476,7 @@ final class BuiltInCommands {
         }
         boolean ignoreCase = false;
         boolean invert = false;
+        boolean count = false;
         List<String> patterns = new ArrayList<>();
         for (String arg : argv.subList(1, argv.size())) {
             String lower = arg.toLowerCase(Locale.ROOT);
@@ -179,6 +484,8 @@ final class BuiltInCommands {
                 ignoreCase = true;
             } else if (lower.equals("/v")) {
                 invert = true;
+            } else if (lower.equals("/c") && program.equals("find")) {
+                count = true; // find /c prints how many lines matched, not the lines
             } else if (lower.startsWith("/c:")) {
                 patterns.add(arg.substring(3));
             } else if (!arg.startsWith("/")) {
@@ -187,14 +494,21 @@ final class BuiltInCommands {
             }
         }
         boolean fold = ignoreCase;
-        Predicate<String> matches = text -> patterns.stream().anyMatch(p -> fold
-                ? text.toLowerCase(Locale.ROOT).contains(p.toLowerCase(Locale.ROOT)) : text.contains(p));
+        // An empty pattern matches no line, so find /v "" passes every line: the way to count them.
+        Predicate<String> matches = text -> patterns.stream().anyMatch(p -> !p.isEmpty() && (fold
+                ? text.toLowerCase(Locale.ROOT).contains(p.toLowerCase(Locale.ROOT)) : text.contains(p)));
+        boolean everyLine = invert && patterns.stream().allMatch(String::isEmpty);
         StringBuilder out = new StringBuilder();
+        int matched = 0;
         for (String line : input.stdout().split("(?<=\n)")) {
             String bare = line.replaceAll("[\r\n]+$", "");
-            if (!bare.isEmpty() && matches.test(bare) != invert) {
-                out.append(bare).append(CRLF);
+            if ((!bare.isEmpty() || everyLine) && matches.test(bare) != invert) {
+                matched++;
+                out.append(count ? "" : bare + CRLF);
             }
+        }
+        if (count) {
+            return new Answer(input.command() + "|" + program, matched + CRLF, input.stderr(), matched == 0 ? 1 : 0);
         }
         // Both programs exit with 1 when nothing matched.
         return new Answer(input.command() + "|" + program, out.toString(), input.stderr(), out.length() == 0 ? 1 : 0);
@@ -546,6 +860,7 @@ final class BuiltInCommands {
                 one.put("DriveType", "3");
                 one.put("FileSystem", "NTFS");
                 one.put("FreeSpace", String.valueOf(MachineProfile.VOLUME_FREE_BYTES));
+                one.put("Name", "C:");
                 one.put("Size", String.valueOf(MachineProfile.VOLUME_BYTES));
                 one.put("VolumeName", "OS");
                 one.put("VolumeSerialNumber", machine.volumeSerial);

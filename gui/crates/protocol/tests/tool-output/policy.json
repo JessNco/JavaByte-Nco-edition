@@ -460,6 +460,36 @@
     "section" : "numbers, text, time",
     "note" : ""
   }, {
+    "rule" : "java/nio/file/attribute/FileTime",
+    "allow" : true,
+    "section" : "numbers, text, time",
+    "note" : "What a sample needs to walk the virtual disk: values and a do-nothing base class. The attribute and stream objects themselves are the emulator's (FileTreeStubs)."
+  }, {
+    "rule" : "java/nio/file/attribute/PosixFilePermission",
+    "allow" : true,
+    "section" : "numbers, text, time",
+    "note" : "What a sample needs to walk the virtual disk: values and a do-nothing base class. The attribute and stream objects themselves are the emulator's (FileTreeStubs)."
+  }, {
+    "rule" : "java/nio/file/attribute/PosixFilePermissions",
+    "allow" : true,
+    "section" : "numbers, text, time",
+    "note" : "What a sample needs to walk the virtual disk: values and a do-nothing base class. The attribute and stream objects themselves are the emulator's (FileTreeStubs)."
+  }, {
+    "rule" : "java/nio/file/FileVisitResult",
+    "allow" : true,
+    "section" : "numbers, text, time",
+    "note" : "What a sample needs to walk the virtual disk: values and a do-nothing base class. The attribute and stream objects themselves are the emulator's (FileTreeStubs)."
+  }, {
+    "rule" : "java/nio/file/FileVisitOption",
+    "allow" : true,
+    "section" : "numbers, text, time",
+    "note" : "What a sample needs to walk the virtual disk: values and a do-nothing base class. The attribute and stream objects themselves are the emulator's (FileTreeStubs)."
+  }, {
+    "rule" : "java/nio/file/SimpleFileVisitor",
+    "allow" : true,
+    "section" : "numbers, text, time",
+    "note" : "What a sample needs to walk the virtual disk: values and a do-nothing base class. The attribute and stream objects themselves are the emulator's (FileTreeStubs)."
+  }, {
     "rule" : "java/time/zone/ZoneRulesProvider#registerProvider,refresh",
     "allow" : false,
     "section" : "numbers, text, time",

@@ -269,7 +269,7 @@ public final class InvocationRouter {
         // like), so there is no JDK constructor to judge.
         boolean permitted = vm.shells.hasSimulatedBase(pending.state.type) || mayRun(owner, "<init>", desc);
         if (!permitted) {
-            blocked(owner, "<init>", desc, "constructor");
+            blocked(owner, "<init>", desc, "constructor", args);
         }
         pending.resolved = vm.shells.instantiate(pending.state, permitted ? owner : null, desc, args);
     }
@@ -288,7 +288,7 @@ public final class InvocationRouter {
             traceHostCall(owner, "<init>", desc, args);
             return vm.host.construct(owner, desc, args);
         }
-        blocked(owner, "<init>", desc, "constructor");
+        blocked(owner, "<init>", desc, "constructor", args);
         return new PhantomObject(owner);
     }
 
@@ -420,7 +420,7 @@ public final class InvocationRouter {
             return runStub(byReceiver.stub(), new CallContext(vm, byReceiver.stubOwner(), name, desc, receiver, args, special));
         }
         if (receiver instanceof PhantomObject phantom) {
-            return phantomCall(phantom.type, name, desc, phantom);
+            return phantomCall(phantom.type, name, desc, phantom, args);
         }
         if (receiver instanceof PlainObject plain) {
             // The method belongs to a superclass the sample expects but which is not available.
@@ -440,7 +440,7 @@ public final class InvocationRouter {
             // could not override) is real JDK code, and is judged as a call on that class.
             String inherited = vm.host.jdkDeclarer(owner, name, desc, receiver, special);
             if (inherited != null && !mayRun(inherited, name, desc)) {
-                return blocked(inherited, name, desc, "method");
+                return blocked(inherited, name, desc, "method", args);
             }
             traceHostCall(owner, name, desc, args);
             return vm.host.invoke(owner, name, desc, receiver, args, special);
@@ -451,10 +451,10 @@ public final class InvocationRouter {
                 return missingEnumConstant(owner, constant);
             }
             missingClass(owner);
-            return phantomCall(owner, name, desc, null);
+            return phantomCall(owner, name, desc, null, args);
         }
         if (byReceiver != null && byReceiver.denied()) {
-            return blocked(byReceiver.stubOwner(), name, desc, "method");
+            return blocked(byReceiver.stubOwner(), name, desc, "method", args);
         }
         // The policy's answer for the named class counts only if the method really is that
         // class's and the receiver really is an instance of it. Otherwise a call site naming
@@ -469,7 +469,7 @@ public final class InvocationRouter {
             traceHostCall(viaReceiver, name, desc, args);
             return vm.host.invoke(viaReceiver, name, desc, receiver, args, special);
         }
-        return blocked(owner, name, desc, "method");
+        return blocked(owner, name, desc, "method", args);
     }
 
     /**
@@ -764,10 +764,47 @@ public final class InvocationRouter {
         missingStatics.put(owner + '.' + name, value);
     }
 
-    /** A call answered by a placeholder: recorded once per method, and given {@link #placeholderResult}. */
-    private Object phantomCall(String type, String name, String desc, PhantomObject receiver) {
-        vm.events.addOnce(type + name + desc, "policy", "phantom-call", "method", type + '.' + name + desc);
+    /**
+     * A call answered by a placeholder: recorded with its arguments ({@link #refusedOnce}),
+     * and given {@link #placeholderResult}.
+     */
+    private Object phantomCall(String type, String name, String desc, PhantomObject receiver, Object[] args) {
+        refusedOnce(type + name + desc, args, "phantom-call", "method", type + '.' + name + desc);
         return placeholderResult(desc, receiver);
+    }
+
+    /**
+     * How many different argument lists are reported for one member that was not run. The
+     * first few say what the sample wanted; a loop of mouse moves or log lines must not fill
+     * the category.
+     */
+    private static final int ARGUMENT_VARIANTS = 8;
+
+    /** For each member that was not run and has had arguments reported, how many variants so far. */
+    private final java.util.Map<String, Integer> argumentVariants = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Records a call that was refused or answered by a placeholder: once per member, and again
+     * for each new argument list up to {@link #ARGUMENT_VARIANTS}. The arguments are the part
+     * of such a call an analyst can use, since nothing was done with them.
+     */
+    private void refusedOnce(String member, Object[] args, String action, Object... keyValues) {
+        if (args != null && args.length > 0 && argumentVariants.getOrDefault(member, 0) >= ARGUMENT_VARIANTS) {
+            return; // before anything is described: this is the path a loop of such calls takes
+        }
+        String arguments = Values.describeArguments(args, vm.config.trace.previewLength);
+        Object[] data = keyValues;
+        String key = member;
+        if (arguments != null) {
+            data = java.util.Arrays.copyOf(keyValues, keyValues.length + 2);
+            data[keyValues.length] = "arguments";
+            data[keyValues.length + 1] = arguments;
+            // Objects shown by class and identity are the same finding whichever object it is.
+            key = member + '\u0000' + arguments.replaceAll("@[0-9a-f]{1,8}\\b", "@");
+        }
+        if (vm.events.addOnce(key, "policy", action, data) && arguments != null) {
+            argumentVariants.merge(member, 1, Integer::sum);
+        }
     }
 
     /** Throws the guest's {@code NoClassDefFoundError} for {@code owner} if the running code is prepared for it. */
@@ -786,7 +823,12 @@ public final class InvocationRouter {
      * @return the neutral value to continue with, when the configured reaction is to continue
      */
     public Object blocked(String owner, String name, String desc, String kind) {
-        vm.events.addOnce(owner + name + desc, "policy", "blocked", "kind", kind, "member", owner + '.' + name + desc);
+        return blocked(owner, name, desc, kind, null);
+    }
+
+    /** {@link #blocked(String, String, String, String)}, reporting what the call was given. */
+    public Object blocked(String owner, String name, String desc, String kind, Object[] args) {
+        refusedOnce(owner + name + desc, args, "blocked", "kind", kind, "member", owner + '.' + name + desc);
         switch (vm.config.policy.onBlocked) {
             case "throw":
                 throw vm.raise(new SecurityException("blocked by emulator policy: " + owner + '.' + name));

@@ -17,6 +17,7 @@ stages:
         - {category: process, action: exec, where: {command: 'del self\.jar'}, min: 1, max: 1, because: 'a hook registered before System.exit runs, as on a real JVM'}
         - {category: file, action: delete, where: {path: 'install\.lock$', via: deleteOnExit, existed: 'true'}, min: 1, max: 1}
         - {category: thread, action: stopped, where: {reason: 'System\.exit\(9\) in a shutdown hook'}, because: an exit inside a hook ends only that hook}
+      artifacts: ['dropped/.*install\.lock$']
       absent:
         - {category: process, action: exec, where: {command: after-exit}, because: 'threads still waiting when System.exit is called do not run on'}
       maxGaps: 0

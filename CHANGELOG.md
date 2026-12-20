@@ -174,6 +174,37 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- A file the sample wrote and marked with `deleteOnExit` is saved under `dropped/` again.
+  Since `System.exit` began to carry out those deletions, the file was gone before the report
+  was written, and a dropper that marks its payload this way as it starts it (Adwind) left
+  no payload to analyse.
+- Five gaps from `docs/GAPS.md`, the ones samples meet most often, and their entries are gone
+  from that list:
+  - The NIO download idiom, `out.getChannel().transferFrom(Channels.newChannel(url.openStream()), 0, Long.MAX_VALUE)`,
+    dropped an empty file. `Channels.newChannel` now wraps the sample's stream and
+    `transferFrom` copies until the stream ends. `FileChannel.open` and `Files.newByteChannel`
+    open the virtual file with `CREATE`, `CREATE_NEW`, `APPEND` and `TRUNCATE_EXISTING` as a
+    real disk reads them. What is written through such a channel is a `file.write` event when
+    the channel is closed or the run ends, so encryption in place is seen; until then the
+    file on the virtual disk, and any other channel on it, still shows the old content.
+  - `Files.walkFileTree`, `newDirectoryStream` (plain, glob and filter), `find`, `walk` with a
+    depth, `readAttributes`, `getAttribute`, `getLastModifiedTime`, `getOwner`, `getFileStore`,
+    `getFileAttributeView` and `getPosixFilePermissions` work over the virtual disk. A
+    visitor is called as the JDK's walker calls it, and a folder it skips is not listed.
+  - `policy.blocked` and `policy.phantom-call` events carry the call's `arguments`: the
+    address given to `Desktop.browse`, the text for the clipboard, values written through
+    `Preferences`, a script for a script engine. A member is reported once per argument
+    list, for at most eight lists.
+  - `crypto.cipher-init` has the IV when the cipher chose it or it came as
+    `AlgorithmParameters` or a ChaCha20 spec, with `tagBits` and `counter`;
+    `crypto.cipher-aad` is new; `crypto.cipher-output` of an encrypting cipher has `input`,
+    the plaintext.
+  - Built-in commands are answered when written as samples write them: with `2>nul`, `>nul`
+    or `2>&1`, chained with `&` and `&&`, wrapped in `sh -c` on Linux. `reg query` answers
+    for the machine GUID, the Windows version key and the BIOS and processor descriptions;
+    PowerShell for one property of a WMI class, an environment variable and the programs
+    already known. `id -u`, `id -un`, `find /c`, `chcp` and `wmic logicaldisk get name` are
+    answered as the real programs answer.
 - Run-time annotations on the sample's own classes can be read: `Class.getAnnotation`,
   `getDeclaredAnnotation`, `isAnnotationPresent`, `getAnnotations` and
   `getDeclaredAnnotations`. Each answered "none", so a client mod whose module base class reads

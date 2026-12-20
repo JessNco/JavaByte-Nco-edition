@@ -56,6 +56,7 @@ Everything here also works for a person; it is just written as a procedure.
    | `gap.missing-class` for a library | Add the library jar to `classpath`. Until then every use of the class is a placeholder (`policy.phantom-call`), and what the sample does next may not be what it does with the library |
    | `native.call` events and little else | The logic is in native code. For a 64-bit Windows DLL, rerun with the `native-bridge` plugin (docs/NATIVE.md); otherwise report the library details from `native.load-library` |
    | `thread.stopped` with "would block forever", or outcome `blocked` | That thread was waiting for something no other thread provides, often a network reply; supply it |
+   | `process.exec` with `matchedRule: none` for a command whose answer the sample uses | Add a `processes` rule with the output a real machine gives |
    | A value in an event ends in `...(N chars)` or `...(N bytes)` | Raise `trace.previewLength` |
    | Event `crypto.not-recorded` | The sample hashes or decrypts in a long loop and later hashes, MACs and partial cipher output were left out. Keys and final output are still there; raise `limits.maxEventsPerCategory` to see more |
    | `gap.unsupported` naming WebSocket | WebSocket is not simulated. Look for the address in `string.returned` events |
@@ -137,9 +138,15 @@ Useful single events:
 
 - `lifecycle.silent-loop`: `instructions`, `location`, `stack`. The guest ran that long without
   recording anything; `stack` shows the loop. Often the sign that a wait will never end.
-- `crypto.cipher-init`: `algorithm`, `mode`, `key` (hex), `iv` (hex). For a password-based
-  cipher (`PBEWith...`) the key is the password, and `salt` (hex) and `iterations` are given too.
+- `crypto.cipher-init`: `algorithm`, `mode`, `key` (hex), `iv` (hex; also when the cipher
+  chose it itself), and where they apply `tagBits` (GCM) and `counter` (ChaCha20). For a
+  password-based cipher (`PBEWith...`) the key is the password, and `salt` (hex) and
+  `iterations` are given too.
+- `crypto.cipher-aad`: `algorithm`, `size`, `preview`. The additional data a GCM or
+  ChaCha20-Poly1305 message is bound to; decryption needs it.
 - `crypto.cipher-output`: `preview` of the plaintext or ciphertext. Decrypted configs appear here.
+  When the cipher was encrypting, `input` is the plaintext that went in: what the sample is
+  about to send or hold to ransom.
   With `partial: true` it is one block from `Cipher.update`, part of a longer stream. With
   `stream: true` it is everything read through one `CipherInputStream`, recorded when the
   stream ended or was closed; `size` is the whole length.
@@ -188,8 +195,10 @@ Useful single events:
   native code).
 - `process.exec`: `command`, `argv`, `directory`, `pid`, `matchedRule`. `matchedRule` is the
   pattern of the `processes` rule used, `built-in:<program>` when a common system command
-  (whoami, tasklist, systeminfo and others) was answered from the simulated machine, or
-  `none (empty output, exit 0)`.
+  (whoami, tasklist, systeminfo, `reg query` of the machine GUID and others) was answered from
+  the simulated machine (`built-in:chcp&whoami` for a chain, `built-in:tasklist|find` for a
+  pipe), or `none (empty output, exit 0)`. A line is answered only if every command in it is
+  known; output sent to a file is not.
 - `process.stdin`: `command`, `size`, `preview`, `file` (under `processes/`): what the sample
   wrote to a launched process's standard input, often the real commands sent to a shell.
 - `file.rename`: `from`, `to`, and `entriesMoved` when a directory with contents was renamed.
@@ -197,6 +206,11 @@ Useful single events:
   by the simulation.
 - `crypto.provider-change`: `provider`, `operation`, `key`. The sample tried to change a
   security provider; it changed only its own private copy.
+- `policy.blocked` and `policy.phantom-call` carry `arguments` when the call had any: text,
+  numbers, addresses and paths as given, other objects by class. This is where the address
+  for `Desktop.browse`, the text put on the clipboard, a registry value written through
+  `Preferences` or a script given to a script engine are found. One event per member and
+  argument list, up to eight argument lists per member.
 - `policy.phantom-call`: `method`. A call on a placeholder: an object of a class that is
   missing (`gap.missing-class`) or that policy does not allow. It was answered with zero, null
   or another placeholder; an array result is never null, and holds one placeholder element

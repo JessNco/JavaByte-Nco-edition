@@ -113,6 +113,7 @@ final class FileStubs {
         stubs.on("java/nio/file/Paths", "get", ctx -> newPath(fs, ctx.args));
         stubs.on("java/nio/file/Path", "of", ctx -> newPath(fs, ctx.args));
         stubs.onClass("java/nio/file/Files", ctx -> files(vm, fs, ctx));
+        FileTreeStubs.install(vm);
     }
 
     // ------------------------------------------------------------------ helpers
@@ -340,6 +341,9 @@ final class FileStubs {
             // could not provide) fails the way the real method would.
             throw ctx.raise(new NullPointerException("path"));
         }
+        if (FileTreeStubs.handles(ctx.name)) {
+            return FileTreeStubs.files(vm, fs, ctx, first);
+        }
         switch (ctx.name) {
             case "exists", "isReadable", "isExecutable":
                 return fs.exists(first) ? 1 : 0;
@@ -440,11 +444,6 @@ final class FileStubs {
                 }
                 return names.stream().<Path>map(name -> new SimPath(fs, fs.join(first, name)));
             }
-            case "walk": {
-                List<Path> found = new ArrayList<>();
-                walk(fs, first, found);
-                return found.stream();
-            }
             case "probeContentType":
                 return null;
             case "setAttribute", "setPosixFilePermissions", "setLastModifiedTime", "setOwner":
@@ -484,15 +483,5 @@ final class FileStubs {
         }
         fs.write(target, data.clone());
         return ctx.arg(1);
-    }
-
-    private static void walk(VirtualFileSystem fs, String path, List<Path> found) {
-        found.add(new SimPath(fs, path));
-        List<String> children = fs.list(path);
-        if (children != null) {
-            for (String child : children) {
-                walk(fs, fs.join(path, child), found);
-            }
-        }
     }
 }

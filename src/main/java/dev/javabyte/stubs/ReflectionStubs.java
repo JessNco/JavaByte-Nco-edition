@@ -249,7 +249,7 @@ final class ReflectionStubs {
             }
             return ctx.proceed();
         }
-        return vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method");
+        return vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method", ctx.args);
     }
 
     /** Implements {@code Class.forName}; the names requested are often decrypted at run time, so each is recorded. */

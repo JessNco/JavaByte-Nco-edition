@@ -122,7 +122,7 @@ final class NetworkStubs {
                     return interfaces.stream().filter(nic -> Collections.list(addresses(nic)).contains(ctx.arg(0)))
                             .findFirst().orElse(null);
                 default:
-                    return vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method");
+                    return vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method", ctx.args);
             }
         });
 

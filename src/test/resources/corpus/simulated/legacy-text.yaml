@@ -1,0 +1,30 @@
+description: A Java 8 Windows sample that names no charset and no line ending gets windows-1252 and CR LF, as file.encoding and line.separator promise.
+techniques: [default-charset, string-obfuscation, line-separator, dropped-script, line-protocol]
+fixture: dev.javabyte.guest.sim.LegacyText
+stages:
+  - name: windows
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^charset windows-1252$'
+        - '^decoded legacy\.text\.test$'
+        - '^round trip 4 true 4$'
+        - '^script says start javaw -jar caf.\.jar$'
+        - '^lines 8 4 5$'
+      events:
+        - {category: net, action: connect, where: {endpoint: '^legacy\.text\.test:6667$'}, because: bytes above 0x7F must survive new String(bytes) and getBytes()}
+        - {category: file, action: write, where: {path: 'update\.bat$', size: '^38$'}, because: 'two lines, each ending CR LF, and one byte for the accented letter'}
+        - {category: file, action: write, where: {path: 'note\.txt$', size: '^6$'}, because: BufferedWriter.newLine writes CR LF}
+        - {category: net, action: send, where: {size: '^23$', preview: '^NICK caf\\xe9\r\nJOIN #bots\r\n$'}, because: 'println on a socket ends lines with CR LF, and the accented letter is one byte'}
+      maxGaps: 0
+  - name: linux
+    config:
+      environment: {os: linux}
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^charset UTF-8$'
+        - '^lines 5 3 4$'
+      events:
+        - {category: file, action: write, where: {path: 'update\.bat$', size: '^37$'}}
+      maxGaps: 0

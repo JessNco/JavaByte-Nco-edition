@@ -271,7 +271,15 @@ public final class InvocationRouter {
         if (!permitted) {
             blocked(owner, "<init>", desc, "constructor", args);
         }
-        pending.resolved = vm.shells.instantiate(pending.state, permitted ? owner : null, desc, args);
+        // A JDK constructor that takes the JVM's default charset would take the analysis
+        // JVM's. The sibling that names a charset is run instead, with the guest's, as the
+        // stubs do for "new" on the same classes. It is the same constructor with one more
+        // argument, so the judgement above covers it.
+        dev.javabyte.stubs.TextStubs.Call explicit =
+                permitted ? dev.javabyte.stubs.TextStubs.withCharset(vm, owner, desc, args) : null;
+        pending.resolved = explicit != null
+                ? vm.shells.instantiate(pending.state, owner, explicit.desc(), explicit.args())
+                : vm.shells.instantiate(pending.state, permitted ? owner : null, desc, args);
     }
 
     /** Creates an instance of a JDK class, subject to hooks, stubs and policy. */

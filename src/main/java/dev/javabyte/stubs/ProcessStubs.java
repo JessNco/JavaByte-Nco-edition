@@ -90,9 +90,9 @@ final class ProcessStubs {
         // What the sample writes to the process's standard input is reported as process.stdin
         // events; input it never flushed is reported when the run ends (Emulator.finish).
         SimProcess process = matched != null
-                ? new SimProcess(matched.stdout, matched.stderr, matched.exitCode, line, vm.events, vm.artifacts)
+                ? new SimProcess(matched.stdout, matched.stderr, matched.exitCode, line, vm.events, vm.artifacts, vm.env.defaultCharset())
                 : builtIn != null
-                ? new SimProcess(builtIn.stdout(), builtIn.stderr(), builtIn.exitCode(), line, vm.events, vm.artifacts)
+                ? new SimProcess(builtIn.stdout(), builtIn.stderr(), builtIn.exitCode(), line, vm.events, vm.artifacts, vm.env.defaultCharset())
                 : new SimProcess("", "", 0, line, vm.events, vm.artifacts);
         vm.env.addProcess(process);
         PIDS.computeIfAbsent(vm, key -> new IdentityHashMap<>()).put(process, pid);

@@ -47,8 +47,20 @@ public final class SimProcess extends Process {
      * @param artifacts where the input bytes are saved; null saves nothing
      */
     public SimProcess(String stdout, String stderr, int exitCode, String command, EventLog events, Artifacts artifacts) {
-        this.stdout = new ByteArrayInputStream(stdout.getBytes(StandardCharsets.UTF_8));
-        this.stderr = new ByteArrayInputStream(stderr.getBytes(StandardCharsets.UTF_8));
+        this(stdout, stderr, exitCode, command, events, artifacts, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * A process whose standard input is reported and whose output is text in a given charset.
+     *
+     * @param charset how the configured output text becomes the bytes the guest reads. A sample
+     *                reads them back with its default charset, so that is the one to pass:
+     *                the text then arrives as it was configured
+     */
+    public SimProcess(String stdout, String stderr, int exitCode, String command, EventLog events, Artifacts artifacts,
+            java.nio.charset.Charset charset) {
+        this.stdout = new ByteArrayInputStream(stdout.getBytes(charset));
+        this.stderr = new ByteArrayInputStream(stderr.getBytes(charset));
         this.exitCode = exitCode;
         this.stdin = new InputSink(command, events, artifacts);
     }

@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,6 +43,8 @@ public final class GuestEnvironment {
 
     private final VirtualMachine vm;
     private String samplePath;
+    private final Charset defaultCharset;
+    private final String lineSeparator;
     /** Every process the sample launched in this run, in launch order. */
     private final List<SimProcess> processes = new ArrayList<>();
 
@@ -60,6 +63,23 @@ public final class GuestEnvironment {
         this.stdout = consoleStream("stdout");
         this.stderr = consoleStream("stderr");
         this.samplePath = config.samplePath;
+        // A JVM reads both of these once, before main, so they are fixed here, before any stub
+        // is installed. A sample that sets the properties later changes what getProperty
+        // answers and nothing else.
+        String encoding = config.properties.get("file.encoding");
+        this.defaultCharset = charsetNamed(encoding != null ? encoding : windows && !utf8ByDefault(config) ? "Cp1252" : "UTF-8");
+        String separator = config.properties.get("line.separator");
+        this.lineSeparator = separator != null ? separator : windows ? "\r\n" : "\n";
+    }
+
+    /**
+     * True if the guest is told it runs on Windows with Java 18 or later and the config names no
+     * {@code file.encoding}: from Java 18 the default charset is UTF-8 on every system unless
+     * that property says otherwise (JEP 400).
+     */
+    private boolean utf8ByDefault(EmulatorConfig.Environment config) {
+        return windows && !config.properties.containsKey("file.encoding")
+                && javaFeature(config.properties.getOrDefault("java.version", "1.8")) >= 18;
     }
 
     /**
@@ -144,6 +164,11 @@ public final class GuestEnvironment {
         put("file.encoding", windows ? "Cp1252" : "UTF-8");
         put("file.encoding.pkg", "sun.io");
         config.properties.forEach(this::put);
+        if (utf8ByDefault(config)) {
+            // The system's own charset moved to native.encoding when UTF-8 became the default.
+            put("file.encoding", "UTF-8");
+            put("native.encoding", "Cp1252");
+        }
 
         if (windows) {
             variables.put("USERNAME", user);
@@ -430,8 +455,42 @@ public final class GuestEnvironment {
         return samplePath;
     }
 
+    /**
+     * The line ending the guest's JVM uses wherever a program names none ({@code println},
+     * {@code newLine}, {@code %n}): the {@code line.separator} property as it was at start-up.
+     */
     public String lineSeparator() {
-        return windows ? "\r\n" : "\n";
+        return lineSeparator;
+    }
+
+    /**
+     * The charset the guest's JVM uses wherever a program names none ({@code new String(bytes)},
+     * {@code getBytes()}, {@code new InputStreamReader(in)}): the one {@code file.encoding}
+     * named at start-up, which for Java 8 on Windows is windows-1252. The analysis JVM's own
+     * default (UTF-8 on a current JDK) is never the answer.
+     */
+    public Charset defaultCharset() {
+        return defaultCharset;
+    }
+
+    /** The charset of that name; UTF-8 if there is none, which is what a JVM falls back to. */
+    private static Charset charsetNamed(String name) {
+        try {
+            return name == null ? StandardCharsets.UTF_8 : Charset.forName(name);
+        } catch (IllegalArgumentException unknown) {
+            return StandardCharsets.UTF_8;
+        }
+    }
+
+    /** The feature number of a Java version: 8 for "1.8.0_361", 21 for "21.0.2". */
+    private static int javaFeature(String version) {
+        String[] parts = version.split("[^0-9]+");
+        try {
+            int first = Integer.parseInt(parts[0]);
+            return first == 1 && parts.length > 1 ? Integer.parseInt(parts[1]) : first;
+        } catch (NumberFormatException | ArrayIndexOutOfBoundsException unreadable) {
+            return 8;
+        }
     }
 
     /** A print stream whose completed lines become {@code console} events. */

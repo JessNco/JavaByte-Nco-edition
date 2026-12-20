@@ -458,11 +458,18 @@ final class ThreadStubs {
                     return CompletableFuture.completedFuture(null);
                 }
                 return CompletableFuture.completedFuture(((Supplier<?>) ctx.arg(0)).get());
-            } catch (RuntimeException thrown) {
+            } catch (RuntimeException | Error thrown) {
                 // On a real JVM the task's exception does not reach the caller: it completes
-                // the future, wrapped the way the asynchronous machinery wraps it. A guest
-                // exception arrives either still wrapped or, after crossing a JDK functional
-                // interface, as the bare exception.
+                // the future, wrapped the way the asynchronous machinery wraps it. That holds
+                // for any Throwable the task throws, errors included: a class initialiser that
+                // failed (ExceptionInInitializerError, NoClassDefFoundError) must not take the
+                // caller down. A guest exception arrives either still wrapped or, after crossing
+                // a JDK functional interface, as the bare exception. The emulator's own errors
+                // (an EmulationAbort ending the run, a failure of its own) are not the task's
+                // and keep going.
+                if (thrown instanceof Error && (thrown instanceof dev.javabyte.vm.EmulationAbort || !ctx.vm.isGuestOrigin(thrown))) {
+                    throw thrown;
+                }
                 Throwable cause = thrown instanceof dev.javabyte.vm.GuestThrow guest && guest.value instanceof Throwable inner
                         ? inner : thrown;
                 return CompletableFuture.failedFuture(new java.util.concurrent.CompletionException(cause));

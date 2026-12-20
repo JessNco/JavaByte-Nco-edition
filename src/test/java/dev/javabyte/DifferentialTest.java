@@ -67,6 +67,20 @@ class DifferentialTest {
     }
 
     /**
+     * Asynchronous tasks that throw, errors included (a class whose initialiser failed): the
+     * future fails and the code that started the task goes on, so a thread waiting for that
+     * code is not left waiting for ever.
+     */
+    @Test
+    void failingAsyncTasksMatchRealJvm() throws Exception {
+        List<String> expected = Fixtures.realOutput(dev.javabyte.guest.AsyncFailures.class);
+        Report report = Fixtures.run(Fixtures.config(Fixtures.jar(temp, Map.of(), dev.javabyte.guest.AsyncFailures.class)));
+        assertEquals(String.join("\n", expected), String.join("\n", Fixtures.stdout(report)), Fixtures.outcomes(report));
+        assertEquals(List.of(), report.events().byCategory("gap"), "no emulation gaps expected");
+        assertEquals("waited: ready", expected.get(expected.size() - 1), "fixture self-check");
+    }
+
+    /**
      * Run-time annotations on guest classes: a module base class reading its subclass's
      * annotation (as client mods register modules), every kind of member value, defaults,
      * {@code @Inherited}, and an annotation kept in the class file only, which stays hidden.

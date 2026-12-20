@@ -51,7 +51,7 @@ and CI fails if the committed copy drifts from what the tool produces.
 
 | Test class | Tests | What it proves |
 | --- | --- | --- |
-| `DifferentialTest` | 7 | Language features, the JDK boundary, threads, stack-trace-keyed decryption, reflection, method handles, proxies and executors, run-time annotations on the sample's classes, and `clone()` and the atomic field updaters print exactly what a real JVM prints, with no gap events |
+| `DifferentialTest` | 8 | Language features, the JDK boundary, threads, stack-trace-keyed decryption, reflection, method handles, proxies and executors, asynchronous tasks that fail, run-time annotations on the sample's classes, and `clone()` and the atomic field updaters print exactly what a real JVM prints, with no gap events |
 | `BytecodeTest` | 8 | Bytecode the Java compiler never emits: every stack-shuffling form, JSR/RET, wide instructions, obfuscator-style `invokedynamic`, arrays cloned through `Object.clone` as Kotlin and shrinkers write it; and that unverifiable code becomes a `VerifyError`; type tests against JDK classes the analysis JDK lacks but the emulator answers for are not gaps |
 | `SimulatedCorpusTest` | 65 | Malware, limit and limitation scenarios (below) |
 | `LoaderTest` | 9 | Second stages are followed from `URLClassLoader` (network and file), `Lookup.defineClass` and `Unsafe.defineClass`; decoy archive entries, missing manifests, bare class files and directories |

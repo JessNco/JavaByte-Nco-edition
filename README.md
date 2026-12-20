@@ -225,7 +225,8 @@ are in [docs/SELFTEST.md](docs/SELFTEST.md); the expectations are executable, se
 - **Nested archives** (a jar inside a jar) are not mounted automatically.
 - **Some network APIs are not simulated.** UDP, WebSocket and accepting connections on a
   listening socket are blocked and reported. `HttpURLConnection`, `java.net.http.HttpClient`
-  and client sockets, with or without TLS, are simulated. An `HttpClient` exchange happens at
+  and client sockets, with or without TLS, are simulated, as are NIO client channels
+  (`SocketChannel`, `Selector`, `AsynchronousSocketChannel`). An `HttpClient` exchange happens at
   once, so `sendAsync` returns a future that is already complete.
 - **Invalid bytecode is detected late.** There is no verifier pass; code a JVM would refuse
   to load fails when it runs, as a `VerifyError` with a `gap.invalid-bytecode` event.

@@ -350,6 +350,31 @@
     "section" : "reflection and method handles",
     "note" : "Inspecting members is harmless. Invoking through them is intercepted by stubs and re-routed through this same policy, so reflection cannot be used to reach a blocked method."
   }, {
+    "rule" : "java/lang/reflect/ParameterizedType",
+    "allow" : true,
+    "section" : "reflection and method handles",
+    "note" : "The parts of a generic type: metadata only. For the sample's own classes the emulator makes them from the class file's signatures (dev.javabyte.env.SimGenericTypes)."
+  }, {
+    "rule" : "java/lang/reflect/TypeVariable",
+    "allow" : true,
+    "section" : "reflection and method handles",
+    "note" : "The parts of a generic type: metadata only. For the sample's own classes the emulator makes them from the class file's signatures (dev.javabyte.env.SimGenericTypes)."
+  }, {
+    "rule" : "java/lang/reflect/WildcardType",
+    "allow" : true,
+    "section" : "reflection and method handles",
+    "note" : "The parts of a generic type: metadata only. For the sample's own classes the emulator makes them from the class file's signatures (dev.javabyte.env.SimGenericTypes)."
+  }, {
+    "rule" : "java/lang/reflect/GenericArrayType",
+    "allow" : true,
+    "section" : "reflection and method handles",
+    "note" : "The parts of a generic type: metadata only. For the sample's own classes the emulator makes them from the class file's signatures (dev.javabyte.env.SimGenericTypes)."
+  }, {
+    "rule" : "java/lang/reflect/GenericDeclaration",
+    "allow" : true,
+    "section" : "reflection and method handles",
+    "note" : "The parts of a generic type: metadata only. For the sample's own classes the emulator makes them from the class file's signatures (dev.javabyte.env.SimGenericTypes)."
+  }, {
     "rule" : "java/math/**",
     "allow" : true,
     "section" : "numbers, text, time",
@@ -1214,6 +1239,16 @@
     "allow" : false,
     "section" : "network value types",
     "note" : "Always a real reverse lookup; a stub answers from the name the simulated address carries."
+  }, {
+    "rule" : "java/net/SocketOption",
+    "allow" : true,
+    "section" : "network value types",
+    "note" : "The names of socket options: constants that a simulated socket or channel is given."
+  }, {
+    "rule" : "java/net/StandardSocketOptions",
+    "allow" : true,
+    "section" : "network value types",
+    "note" : "The names of socket options: constants that a simulated socket or channel is given."
   }, {
     "rule" : "java/net/http/HttpRequest",
     "allow" : true,

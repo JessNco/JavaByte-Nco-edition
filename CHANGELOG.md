@@ -174,6 +174,39 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- The sample's default charset is the simulated machine's, not the analysis computer's
+  (GAPS 11). It is `file.encoding` from `environment.properties` if set, else windows-1252 on
+  Windows and UTF-8 on Linux, and UTF-8 on Windows too when the advertised Java is 18 or
+  later. `new String(bytes)`, `getBytes()`, `Charset.defaultCharset()`, readers, writers,
+  print streams, scanners and formatters made without a charset, `FileReader`/`FileWriter`,
+  `ByteArrayOutputStream.toString()`, the one-argument `URLEncoder`/`URLDecoder` calls, and
+  the output of simulated commands all use it, as do sample classes that extend one of these
+  JDK classes. Before, they used the host's UTF-8, so a string obfuscator that round-trips
+  bytes of 0x80 and above through `new String(bytes)` gave garbage instead of the server
+  address. Line endings follow `line.separator` as well: `println`, `%n`,
+  `BufferedWriter.newLine`, `Properties.store` and `printStackTrace` write CR LF on the
+  Windows machine, so a dropped `.bat` file has the size and hash of a real run's.
+  `Files.readAllLines` and the other `java.nio.file.Files` calls stay UTF-8, as on a JVM.
+  Scenario `legacy-text`.
+- Reflection reads the generic signatures of the sample's own classes (GAPS 14):
+  `getGenericSuperclass`, `getGenericInterfaces`, `getGenericType`, `getGenericReturnType`,
+  `getGenericParameterTypes`, `getGenericExceptionTypes` and `getTypeParameters` answer with
+  parameterized types, type variables, wildcards and generic arrays that print and compare
+  as the JDK's do. Before, they gave the raw class, so the
+  `(ParameterizedType) getClass().getGenericSuperclass()` of Gson's `TypeToken` and its
+  relatives threw `ClassCastException` and a bundled JSON parser stopped before the sample's
+  configuration was read. `getExceptionTypes` now lists the `throws` clause. The policy gains
+  five interfaces of `java.lang.reflect` that only describe types. Scenario `typed-config`.
+- NIO client connections are simulated (GAPS 44). `SocketChannel`, in blocking and
+  non-blocking mode, `Selector` and `AsynchronousSocketChannel` are backed by the simulated
+  socket, so the connection, the bytes each way and the responses from `network.sockets`
+  rules are in the report as for a `Socket`. Before, the channel was a placeholder: nothing
+  connected, `write` returned 0 and the selector's key set was null. No real channel,
+  selector or provider is created: the three `open` calls are stubs, the simulations have no
+  provider, and the simulated selector refuses any channel but a simulated one
+  (`SafetyTest`). Server, datagram and pipe channels stay blocked. The policy gains
+  `java.net.SocketOption` and `StandardSocketOptions`, which are names for options and
+  nothing more. Scenario `nio-rat`.
 - An error thrown by the task of `CompletableFuture.supplyAsync` or `runAsync`, such as a
   class whose initialiser failed (`ExceptionInInitializerError`, `NoClassDefFoundError`),
   now fails the future, as on a JVM, where it escaped from the `supplyAsync` call itself and

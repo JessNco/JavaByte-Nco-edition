@@ -124,6 +124,15 @@ public final class SimSocket extends Socket {
         if (!closed) {
             closed = true;
             report();
+            if (channel != null && channel.isOpen()) {
+                // Closing the socket of a channel closes the channel, which closes this socket
+                // again; by then it is closed and the second call does nothing.
+                try {
+                    channel.close();
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
         }
     }
 

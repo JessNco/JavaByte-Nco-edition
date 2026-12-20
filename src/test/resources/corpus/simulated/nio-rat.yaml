@@ -1,0 +1,26 @@
+description: A client that uses java.nio channels (blocking, selector-driven and asynchronous) connects, sends and receives as one that uses java.net.Socket does, and every endpoint and payload is reported.
+techniques: [nio-socket-channel, selector-loop, asynchronous-channel, socket-rules]
+fixture: dev.javabyte.guest.sim.NioRat
+stages:
+  - name: session
+    config:
+      network:
+        sockets:
+          - {endpoint: 'blocking\.nio\.test:7001', text: "TASK one\n"}
+          - {endpoint: 'selector\.nio\.test:7002', text: "TASK two\n"}
+          - {endpoint: 'async\.nio\.test:7003', text: "TASK three\n"}
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^blocking true true 15 9 \[TASK one\] end=-1 blocking\.nio\.test/203\.0\.113\.10:7001 true$'
+        - '^selecting false true connect=true/session wrote=15 eof \[TASK two\] open=false$'
+        - '^async 12 11 attached \[TASK three\] async\.nio\.test/203\.0\.113\.10:7003$'
+        - '^done$'
+      events:
+        - {category: net, action: connect, where: {endpoint: '^blocking\.nio\.test:7001$', responseSize: '^9$'}, min: 1, max: 1}
+        - {category: net, action: connect, where: {endpoint: '^selector\.nio\.test:7002$'}, min: 1, max: 1}
+        - {category: net, action: connect, where: {endpoint: '^async\.nio\.test:7003$'}, min: 1, max: 1}
+        - {category: net, action: send, where: {endpoint: '^blocking\.nio\.test:7001$', preview: '^HELLO blocking'}}
+        - {category: net, action: send, where: {endpoint: '^selector\.nio\.test:7002$', preview: '^HELLO selector'}}
+        - {category: net, action: send, where: {endpoint: '^async\.nio\.test:7003$', preview: '^HELLO async'}}
+      maxGaps: 0

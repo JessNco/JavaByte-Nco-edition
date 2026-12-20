@@ -48,6 +48,62 @@ class SafetyTest {
                 "an inherited File method would act on the real disk");
     }
 
+    /**
+     * GAPS 44: the channels and the selector a sample gets are simulations with no provider
+     * behind them, so nothing they inherit can reach the operating system.
+     */
+    @Test
+    void simulatedChannelsOverrideEveryChannelMethod() throws Exception {
+        assertEquals(List.of(), notOverridden(java.nio.channels.SocketChannel.class, dev.javabyte.env.SimSocketChannel.class),
+                "an inherited SocketChannel method could open a real connection");
+        assertEquals(List.of(), notOverridden(java.nio.channels.AsynchronousSocketChannel.class,
+                dev.javabyte.env.SimAsyncSocketChannel.class), "an inherited channel method could open a real connection");
+        dev.javabyte.env.NetworkSimulator network = new dev.javabyte.env.NetworkSimulator(
+                new dev.javabyte.config.EmulatorConfig().network, new EventLog(1000, null), new dev.javabyte.report.Artifacts(null));
+        try (dev.javabyte.env.SimSocketChannel channel = new dev.javabyte.env.SimSocketChannel(network);
+                dev.javabyte.env.SimAsyncSocketChannel async = new dev.javabyte.env.SimAsyncSocketChannel(network);
+                dev.javabyte.env.SimSelector selector = new dev.javabyte.env.SimSelector()) {
+            assertNull(channel.provider(), "a simulated channel must have no real provider");
+            assertNull(async.provider(), "a simulated channel must have no real provider");
+            assertNull(selector.provider(), "a simulated selector must have no real provider");
+        }
+    }
+
+    /** GAPS 44: the simulated selector takes only simulated channels, never a real one. */
+    @Test
+    void simulatedSelectorRefusesARealChannel() throws Exception {
+        Method register = dev.javabyte.env.SimSelector.class.getDeclaredMethod("register",
+                java.nio.channels.spi.AbstractSelectableChannel.class, int.class, Object.class);
+        register.setAccessible(true);
+        java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+        // A channel of the test's own, standing for any channel that is not the simulated one.
+        java.nio.channels.spi.AbstractSelectableChannel foreign = new java.nio.channels.spi.AbstractSelectableChannel(null) {
+            @Override protected void implCloseSelectableChannel() { closed.set(true); }
+            @Override protected void implConfigureBlocking(boolean block) { }
+            @Override public int validOps() { return java.nio.channels.SelectionKey.OP_READ; }
+        };
+        try (dev.javabyte.env.SimSelector selector = new dev.javabyte.env.SimSelector()) {
+            java.lang.reflect.InvocationTargetException refused = org.junit.jupiter.api.Assertions.assertThrows(
+                    java.lang.reflect.InvocationTargetException.class,
+                    () -> register.invoke(selector, foreign, java.nio.channels.SelectionKey.OP_READ, null));
+            assertTrue(refused.getCause() instanceof java.nio.channels.IllegalSelectorException);
+            assertTrue(selector.keys().isEmpty());
+        }
+    }
+
+    /** GAPS 44: the calls that would make a real channel or selector are never allow-listed. */
+    @Test
+    void realChannelFactoriesAreNotAllowListed() {
+        HostPolicy policy = HostPolicy.defaults();
+        for (String owner : List.of("java/nio/channels/SocketChannel", "java/nio/channels/Selector",
+                "java/nio/channels/AsynchronousSocketChannel", "java/nio/channels/ServerSocketChannel",
+                "java/nio/channels/DatagramChannel", "java/nio/channels/Pipe", "java/nio/channels/spi/SelectorProvider",
+                "java/nio/channels/AsynchronousChannelGroup", "java/nio/channels/AsynchronousServerSocketChannel")) {
+            assertFalse(policy.allows(owner, "open", null), owner + ".open must stay simulated or blocked");
+            assertFalse(policy.allows(owner, "provider", null), owner + ".provider must stay blocked");
+        }
+    }
+
     @Test
     void simulatedSocketOverridesEverySocketMethod() {
         assertEquals(List.of(), notOverridden(java.net.Socket.class, SimSocket.class),

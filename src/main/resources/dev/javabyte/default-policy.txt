@@ -318,6 +318,9 @@ java/net/InetAddress#getHostAddress,getHostName,getAddress,toString,equals,hashC
 java/net/Inet4Address#getHostAddress,getAddress,toString,equals,hashCode
 java/net/InetSocketAddress#getHostName,getHostString,getPort,getAddress,toString,equals,hashCode,isUnresolved,createUnresolved
 java/net/SocketAddress
+# The names of socket options: constants that a simulated socket or channel is given.
+java/net/SocketOption
+java/net/StandardSocketOptions
 java/net/*Exception
 !java/net/URL#openConnection,openStream,getContent,setURLStreamHandlerFactory
 # java.net.http: requests, headers, body publishers and body handlers are data and in-memory

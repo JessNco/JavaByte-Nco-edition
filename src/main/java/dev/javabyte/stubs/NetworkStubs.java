@@ -92,6 +92,7 @@ final class NetworkStubs {
         stubs.on("javax/net/ssl/SSLSocketFactory", "getDefault", ctx -> new dev.javabyte.env.SimSslSocketFactory(network));
         stubs.on("javax/net/ssl/HttpsURLConnection", "getDefaultSSLSocketFactory", ctx -> new dev.javabyte.env.SimSslSocketFactory(network));
         stubs.on("javax/net/SocketFactory", "getDefault", ctx -> new dev.javabyte.env.SimSocketFactory(network));
+        installChannels(vm);
         stubs.on("java/net/ServerSocket", "<init>", ctx -> {
             vm.events.add("net", "listen", "port", ctx.argCount() > 0 ? ctx.arg(0) : "unbound");
             return new PhantomObject("java/net/ServerSocket");
@@ -135,6 +136,51 @@ final class NetworkStubs {
         }
         stubs.on("java/net/Authenticator", "setDefault", ctx -> null);
         stubs.on("java/net/CookieHandler", "setDefault", ctx -> null);
+    }
+
+    /**
+     * {@code java.nio} client channels and their selector. As with sockets, the points where
+     * one comes into being are answered with a simulated object; the JDK's own factories,
+     * which would open a real channel or selector, are never run.
+     */
+    private static void installChannels(VirtualMachine vm) {
+        StubRegistry stubs = vm.stubs;
+        NetworkSimulator network = vm.env.network;
+
+        // open(), open(SocketAddress), which also connects, and open(ProtocolFamily).
+        stubs.on("java/nio/channels/SocketChannel", "open", ctx -> {
+            dev.javabyte.env.SimSocketChannel channel = new dev.javabyte.env.SimSocketChannel(network);
+            if (ctx.argCount() == 1 && ctx.arg(0) instanceof java.net.SocketAddress remote) {
+                channel.connect(remote);
+            }
+            return channel;
+        });
+        // open() and open(group): there is no channel group, so one that is passed is not used.
+        stubs.on("java/nio/channels/AsynchronousSocketChannel", "open", ctx -> new dev.javabyte.env.SimAsyncSocketChannel(network));
+        stubs.on("java/nio/channels/Selector", "open", ctx -> new dev.javabyte.env.SimSelector());
+
+        // A selector's own methods never wait (SimSelector). The wait a program expects happens
+        // here, on the scheduler: other guest threads run meanwhile, a timeout passes in
+        // virtual time and counts as a sleep, and a select that nothing can ever end stops
+        // the thread, reported as one that would block for ever.
+        stubs.on("java/nio/channels/Selector", "select", ctx -> {
+            if (!(ctx.receiver instanceof dev.javabyte.env.SimSelector selector)
+                    || !(ctx.desc.equals("()I") || ctx.desc.equals("(J)I"))) {
+                return ctx.proceed();
+            }
+            long timeout = ctx.argCount() == 1 ? (Long) ctx.arg(0) : 0;
+            if (timeout < 0) {
+                throw ctx.raise(new IllegalArgumentException("Negative timeout"));
+            }
+            if (!selector.wouldSelect()) {
+                if (timeout > 0) {
+                    vm.scheduler.awaitFor(selector::wouldSelect, timeout, "Selector.select");
+                } else {
+                    vm.scheduler.blockUntil(selector::wouldSelect, "Selector.select");
+                }
+            }
+            return selector.select();
+        });
     }
 
     private static String name(Object nic) {

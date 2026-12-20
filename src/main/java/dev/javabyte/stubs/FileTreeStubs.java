@@ -80,7 +80,8 @@ final class FileTreeStubs {
     }
 
     private static boolean ownChannel(Object channel) {
-        return channel instanceof SimFileChannel || channel instanceof SimStreamChannel;
+        return channel instanceof SimFileChannel || channel instanceof SimStreamChannel
+                || channel instanceof dev.javabyte.env.SimSocketChannel;
     }
 
     /** The {@code Files} methods this class answers. */

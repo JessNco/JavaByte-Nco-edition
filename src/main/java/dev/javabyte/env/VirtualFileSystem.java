@@ -48,6 +48,10 @@ public final class VirtualFileSystem {
     /** Absolute paths given to {@code File.deleteOnExit}, in registration order, each once. */
     private final java.util.Set<String> deleteOnExit = new java.util.LinkedHashSet<>();
     private final List<SimFileOutputStream> openOutputs = new ArrayList<>();
+    /** Files the sample wrote that {@link #deleteMarkedOnExit} removed; at most {@link #MAX_DELETE_ON_EXIT}. */
+    private final List<Node> removedOnExit = new ArrayList<>();
+    /** Commit actions of the channels that own a file and are still open ({@link SimFileChannel#open}). */
+    private final List<Runnable> openChannels = new ArrayList<>();
     private String workingDirectory;
     private long writtenBytes;
     /** The time new files and folders are stamped with: the moment the run started. */
@@ -316,7 +320,8 @@ public final class VirtualFileSystem {
 
     /**
      * Deletes what {@link #deleteOnExit} collected, last registered first as a JVM does, each
-     * with a {@code file.delete} event. Saved copies of written files are not touched.
+     * with a {@code file.delete} event. A file the sample wrote is still listed by
+     * {@link #guestFiles}, so that its bytes are saved with the report.
      */
     public void deleteMarkedOnExit() {
         List<String> paths = new ArrayList<>(deleteOnExit);
@@ -329,7 +334,13 @@ public final class VirtualFileSystem {
                         "via", "deleteOnExit");
                 continue;
             }
-            events.add("file", "delete", "path", path, "existed", nodes.remove(key(path)) != null, "via", "deleteOnExit");
+            Node removed = nodes.remove(key(path));
+            if (removed != null && removed.touchedByGuest && !removed.directory) {
+                // A dropper marks its payload for deletion as it starts it. The payload is the
+                // finding, so its bytes stay available to the report after the file has gone.
+                removedOnExit.add(removed);
+            }
+            events.add("file", "delete", "path", path, "existed", removed != null, "via", "deleteOnExit");
         }
     }
 
@@ -416,18 +427,30 @@ public final class VirtualFileSystem {
         openOutputs.add(stream);
     }
 
-    /** Commits streams the guest never closed, so their content still appears in the report. */
+    /** As {@link #track}, for a channel that owns its file: {@code commit} writes what it holds. */
+    void trackOpen(Runnable commit) {
+        openChannels.add(commit);
+    }
+
+    void untrackOpen(Runnable commit) {
+        openChannels.remove(commit);
+    }
+
+    /** Commits streams and channels the guest never closed, so their content still appears in the report. */
     public void commitOpenStreams() {
         new ArrayList<>(openOutputs).forEach(SimFileOutputStream::commit);
         openOutputs.clear();
+        new ArrayList<>(openChannels).forEach(Runnable::run);
+        openChannels.clear();
     }
 
     void untrack(SimFileOutputStream stream) {
         openOutputs.remove(stream);
     }
 
-    /** Files the guest created or modified. */
+    /** Files the guest created or modified, including those deleted only by {@code deleteOnExit}. */
     public List<Node> guestFiles() {
-        return nodes.values().stream().filter(node -> node.touchedByGuest && !node.directory).toList();
+        return java.util.stream.Stream.concat(nodes.values().stream().filter(node -> node.touchedByGuest && !node.directory),
+                removedOnExit.stream()).toList();
     }
 }

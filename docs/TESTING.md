@@ -53,7 +53,7 @@ and CI fails if the committed copy drifts from what the tool produces.
 | --- | --- | --- |
 | `DifferentialTest` | 8 | Language features, the JDK boundary, threads, stack-trace-keyed decryption, reflection, method handles, proxies and executors, asynchronous tasks that fail, run-time annotations on the sample's classes, and `clone()` and the atomic field updaters print exactly what a real JVM prints, with no gap events |
 | `BytecodeTest` | 8 | Bytecode the Java compiler never emits: every stack-shuffling form, JSR/RET, wide instructions, obfuscator-style `invokedynamic`, arrays cloned through `Object.clone` as Kotlin and shrinkers write it; and that unverifiable code becomes a `VerifyError`; type tests against JDK classes the analysis JDK lacks but the emulator answers for are not gaps |
-| `SimulatedCorpusTest` | 60 | Malware, limit and limitation scenarios (below) |
+| `SimulatedCorpusTest` | 65 | Malware, limit and limitation scenarios (below) |
 | `LoaderTest` | 9 | Second stages are followed from `URLClassLoader` (network and file), `Lookup.defineClass` and `Unsafe.defineClass`; decoy archive entries, missing manifests, bare class files and directories |
 | `BehaviourTest` | 7 | `defineClass` routes, lazy loading through the sample's loader, hooks, file fixtures |
 | `ContractTest` | 19 | Config loading, overrides and every validation error; each command and exit code, `disasm`, `validate` and `schema` included; report fields; that identical runs give identical reports |
@@ -150,6 +150,9 @@ wrong.
 | `http-rat`, `http-rat-offline`, `http-rat-idle` | Command loop over HTTP driven by rules; no network; no commands |
 | `http-client`, `http-client-offline` | The same over `java.net.http.HttpClient`: text, byte, stream and file bodies each way (a download saved to the virtual disk), a handler of the sample's own, `sendAsync`, an error status; no network |
 | `exit-shutdown-hooks` | `System.exit` runs the shutdown hooks and `deleteOnExit`, `Runtime.halt` runs neither; environment variables are found in any case on Windows |
+| `nio-collector` | A sample written with `java.nio.file`: download through a channel, `walkFileTree` with a skipped folder, glob and attribute filters, encryption in place through a `FileChannel` |
+| `exfiltrator` | The plaintext, generated IV and additional data of an encrypting cipher, and the arguments of blocked and placeholder calls, are in the report; a loop of such calls is reported eight times |
+| `shell-recon-windows`, `-linux` | Built-in commands through `cmd /c` and `sh -c`, with redirections and chains, from the registry and PowerShell; output sent to a file stays unanswered and says so |
 | `seeded-key` | A key drawn from a `SHA1PRNG` seeded with a password is the real JVM's key, so a config encrypted on one decrypts |
 | `http-body-after-connect` | A body written after `HttpURLConnection.connect()` is in the request; a connection never asked for its response is reported as never sent |
 | `remote-jar-off` | By default a `jar:http://...!/entry` link fetches nothing: the attempt is recorded once for each archive, the sample gets a refused connection and never its own file at that path |

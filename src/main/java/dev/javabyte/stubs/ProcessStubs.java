@@ -82,7 +82,7 @@ final class ProcessStubs {
         }
         long pid = vm.env.machine.nextChildPid();
         BuiltInCommands.Answer builtIn = matched == null && vm.config.environment.builtInCommands
-                ? BuiltInCommands.answer(vm, line, pid) : null;
+                ? BuiltInCommands.answer(vm, command, pid) : null;
         String source = matched != null ? matched.command
                 : builtIn != null ? "built-in:" + builtIn.command() : "none (empty output, exit 0)";
         vm.events.add("process", "exec", "command", line, "argv", command.size() > 1 ? new ArrayList<>(command) : null,

@@ -138,7 +138,8 @@ public final class Values {
         if (value instanceof String s) {
             return '"' + truncate(s, 200) + '"';
         }
-        if (value instanceof Number || value instanceof Boolean || value instanceof Character) {
+        if (PLAIN_NUMBERS.contains(value.getClass()) || value instanceof Boolean || value instanceof Character) {
+            // By exact class: Number is open to subclasses, and a sample's own would run here.
             return value.toString();
         }
         if (value instanceof PlainObject plain) {
@@ -167,6 +168,55 @@ public final class Values {
         }
         return value.getClass().getName() + '@' + Integer.toHexString(System.identityHashCode(value));
     }
+
+    /**
+     * The arguments of a call that was not carried out, for its event: what the sample asked
+     * for is the finding (the address it wanted opened, the text it put on the clipboard), and
+     * the call itself returns nothing that would show it.
+     *
+     * <p>Like {@link #describe}, this never runs guest code. Text and the few JDK value types
+     * whose {@code toString()} only formats what they hold are shown in full up to
+     * {@code max} characters; everything else by its class.
+     *
+     * @return null when there are no arguments
+     */
+    public static String describeArguments(Object[] args, int max) {
+        if (args == null || args.length == 0) {
+            return null;
+        }
+        StringBuilder text = new StringBuilder();
+        for (Object arg : args) {
+            text.append(text.length() == 0 ? "" : ", ").append(describeArgument(arg, max));
+        }
+        return truncate(text.toString(), max);
+    }
+
+    private static String describeArgument(Object value, int max) {
+        if (value instanceof String s) {
+            return '"' + truncate(s, max) + '"';
+        }
+        if (value instanceof StringBuilder || value instanceof StringBuffer
+                || value instanceof java.net.URI || value instanceof java.net.URL
+                || value instanceof dev.javabyte.env.SimFile || value instanceof dev.javabyte.env.SimPath) {
+            // Final JDK classes and the emulator's own: no sample code behind toString().
+            return truncate(value.toString(), max);
+        }
+        if (value instanceof Enum<?> constant) {
+            return constant.name();
+        }
+        if (value instanceof byte[] bytes) {
+            return "byte[" + bytes.length + "]{" + preview(bytes, Math.min(max, 256)) + '}';
+        }
+        if (value instanceof char[] chars) {
+            return "char[" + chars.length + "]\"" + truncate(new String(chars), max) + '"';
+        }
+        return describe(value);
+    }
+
+    /** The JDK's number classes whose {@code toString()} is known to be the JDK's own. */
+    private static final java.util.Set<Class<?>> PLAIN_NUMBERS = java.util.Set.of(Integer.class, Long.class, Short.class,
+            Byte.class, Float.class, Double.class, java.math.BigInteger.class, java.math.BigDecimal.class,
+            java.util.concurrent.atomic.AtomicInteger.class, java.util.concurrent.atomic.AtomicLong.class);
 
     public static String truncate(String text, int max) {
         return text.length() <= max ? text : text.substring(0, max) + "...(" + text.length() + " chars)";

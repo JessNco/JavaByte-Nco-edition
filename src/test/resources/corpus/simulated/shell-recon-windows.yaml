@@ -1,0 +1,22 @@
+description: Reconnaissance commands written the way samples write them (through cmd, with redirections and chains, or asked of the registry and PowerShell) are answered from the simulated machine.
+techniques: [built-in-commands, cmd-redirection, command-chain, reg-query-machine-guid, powershell-wmi]
+fixture: dev.javabyte.guest.sim.ShellRecon
+stages:
+  - name: run
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^uuid \[UUID \| 4C4C4544-[0-9A-F-]{27}\]$'
+        - '^chain \[desktop-\w+\\admin \| DESKTOP-\w+\]$'
+        - '^guid \[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography \| MachineGuid    REG_SZ    [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\]$'
+        - '^ps \[4C4C4544-[0-9A-F-]{27}\]$'
+        - '^count \[\d+\]$'
+        - '^file \[\]$'
+        - '^lines \[2\]$'
+        - '^bare \[\]$'
+      events:
+        - {category: process, action: exec, where: {command: '2>nul$', matchedRule: '^built-in:wmic$'}}
+        - {category: process, action: exec, where: {command: 'chcp', matchedRule: '^built-in:chcp&whoami&hostname$'}}
+        - {category: process, action: exec, where: {command: '^reg query', matchedRule: '^built-in:reg$'}}
+        - {category: process, action: exec, where: {command: '^powershell', matchedRule: '^built-in:powershell$'}}
+        - {category: process, action: exec, where: {command: 'who\.txt$', matchedRule: '^none'}, because: output sent to a file is not modelled and must say so}

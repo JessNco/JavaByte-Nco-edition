@@ -91,6 +91,13 @@ java/lang/reflect/Array
 java/lang/reflect/Modifier
 java/lang/reflect/Member
 java/lang/reflect/Type
+# The parts of a generic type: metadata only. For the sample's own classes the emulator makes
+# them from the class file's signatures (dev.javabyte.env.SimGenericTypes).
+java/lang/reflect/ParameterizedType
+java/lang/reflect/TypeVariable
+java/lang/reflect/WildcardType
+java/lang/reflect/GenericArrayType
+java/lang/reflect/GenericDeclaration
 java/lang/reflect/AnnotatedElement
 java/lang/reflect/InvocationHandler
 java/lang/reflect/*Exception

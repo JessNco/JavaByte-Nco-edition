@@ -437,6 +437,15 @@ public final class InvocationRouter {
             return placeholderResult(desc, null);
         }
         if (isMirror(receiver) && !"java/lang/Object".equals(owner)) {
+            // A class or member object of the sample's, called through an interface or a
+            // superclass of what it stands for: gd.getTypeParameters() on a GenericDeclaration
+            // that is a class, member.getName() on a Member that is a method. The stub for the
+            // class it stands for answers, as it does when the call names that class.
+            Class<?> imitated = vm.types.reflectionClassOf(receiver);
+            Class<?> named = imitated == null ? null : vm.host.findClass(owner);
+            if (named != null && named != imitated && named.isAssignableFrom(imitated)) {
+                return hostCall(Type.getInternalName(imitated), name, desc, receiver, args, special);
+            }
             return gap("unsupported operation on " + vm.types.nameOf(receiver) + ": " + name + desc, desc);
         }
         // Objects supplied by the emulator's own simulations are safe by construction. This is

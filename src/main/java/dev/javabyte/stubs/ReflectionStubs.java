@@ -1,6 +1,7 @@
 package dev.javabyte.stubs;
 
 import dev.javabyte.env.SimFile;
+import dev.javabyte.env.SimGenericTypes;
 import dev.javabyte.env.SimLoaderSupport;
 import dev.javabyte.env.SimPackage;
 import dev.javabyte.host.CallContext;
@@ -107,10 +108,15 @@ final class ReflectionStubs {
     static void install(VirtualMachine vm) {
         StubRegistry stubs = vm.stubs;
         Map<String, SimPackage> packages = new HashMap<>();
-        stubs.onClass("java/lang/Class", ctx -> classOperation(vm, ctx, packages));
-        stubs.onClass("java/lang/reflect/Method", ctx -> methodOperation(vm, ctx));
-        stubs.onClass("java/lang/reflect/Field", ctx -> fieldOperation(vm, ctx));
-        stubs.onClass("java/lang/reflect/Constructor", ctx -> constructorOperation(vm, ctx));
+        SimGenericTypes generics = new SimGenericTypes(genericClasses(vm));
+        stubs.onClass("java/lang/Class", ctx -> classOperation(vm, ctx, packages, generics));
+        stubs.onClass("java/lang/reflect/Method", ctx -> methodOperation(vm, ctx, generics));
+        stubs.onClass("java/lang/reflect/Field", ctx -> fieldOperation(vm, ctx, generics));
+        stubs.onClass("java/lang/reflect/Constructor", ctx -> constructorOperation(vm, ctx, generics));
+        // A type variable of the sample's is declared by a class or method of the sample's,
+        // which the variable itself cannot return: neither is a real GenericDeclaration.
+        stubs.on("java/lang/reflect/TypeVariable", "getGenericDeclaration", ctx ->
+                SimGenericTypes.isVariable(ctx.receiver) ? SimGenericTypes.declarationOf(ctx.receiver) : ctx.proceed());
         for (String name : ACCESS_CALLS) {
             stubs.on("java/lang/reflect/AccessibleObject", name, ctx -> accessAnswer(ctx.name));
         }
@@ -199,8 +205,8 @@ final class ReflectionStubs {
      *
      * @param packages the run's {@code Package} objects for guest packages, by package name
      */
-    private static Object classOperation(VirtualMachine vm, CallContext ctx, Map<String, SimPackage> packages)
-            throws Exception {
+    private static Object classOperation(VirtualMachine vm, CallContext ctx, Map<String, SimPackage> packages,
+            SimGenericTypes generics) throws Exception {
         if (ctx.name.equals("forName")) {
             // forName(String) initialises; forName(String, boolean, ClassLoader) says whether to.
             boolean initialise = ctx.argCount() < 2 || !(ctx.arg(1) instanceof Integer flag) || flag != 0;
@@ -208,7 +214,7 @@ final class ReflectionStubs {
             return forName(vm, name, initialise);
         }
         if (ctx.receiver instanceof GuestClass guest) {
-            return guestClassOperation(vm, guest, ctx, packages);
+            return guestClassOperation(vm, guest, ctx, packages, generics);
         }
         Class<?> cls = (Class<?>) ctx.receiver;
         String internalName = cls.isArray() || cls.isPrimitive() ? null : Type.getInternalName(cls);
@@ -287,18 +293,12 @@ final class ReflectionStubs {
      *                 of the same package gives the same object
      */
     private static Object guestClassOperation(VirtualMachine vm, GuestClass cls, CallContext ctx,
-            Map<String, SimPackage> packages) throws Exception {
+            Map<String, SimPackage> packages, SimGenericTypes generics) throws Exception {
         switch (ctx.name) {
             case "getName", "getTypeName", "getCanonicalName":
                 return cls.dottedName();
-            case "getSimpleName": {
-                org.objectweb.asm.tree.InnerClassNode nested = nestingOf(cls);
-                if (nested != null) {
-                    return nested.innerName == null ? "" : nested.innerName; // anonymous classes have no simple name
-                }
-                String dotted = cls.dottedName();
-                return dotted.substring(dotted.lastIndexOf('.') + 1);
-            }
+            case "getSimpleName":
+                return cls.simpleName();
             case "getPackageName", "getPackage": {
                 String dotted = cls.dottedName();
                 String packageName = dotted.contains(".") ? dotted.substring(0, dotted.lastIndexOf('.')) : "";
@@ -334,18 +334,27 @@ final class ReflectionStubs {
                 return cls.isAbsentJdkClass() ? null : vm.env.appLoader;
             case "getProtectionDomain":
                 return cls.isAbsentJdkClass() ? new ProtectionDomain(null, null) : sampleDomain(vm);
-            case "getSuperclass", "getGenericSuperclass":
+            case "getSuperclass", "getGenericSuperclass": {
                 if (cls.isInterface()) {
                     return null;
                 }
-                return cls.superClass() != null ? cls.superClass() : vm.host.findClass(cls.hostSuperName());
+                Object generic = ctx.name.equals("getGenericSuperclass") ? generic(vm, () -> generics.superclass(cls)) : null;
+                return generic != null ? generic
+                        : cls.superClass() != null ? cls.superClass() : vm.host.findClass(cls.hostSuperName());
+            }
             case "getInterfaces", "getGenericInterfaces": {
+                Object generic = ctx.name.equals("getGenericInterfaces") ? generic(vm, () -> generics.interfaces(cls)) : null;
+                if (generic != null) {
+                    return generic;
+                }
                 List<Object> interfaces = new ArrayList<>();
                 for (String iface : cls.node.interfaces) {
                     interfaces.add(vm.types.typeMirror(Type.getObjectType(iface)));
                 }
                 return interfaces.toArray();
             }
+            case "getTypeParameters":
+                return generic(vm, () -> generics.typeParameters(cls));
             case "isInterface":
                 return cls.isInterface() ? 1 : 0;
             case "isEnum":
@@ -564,7 +573,7 @@ final class ReflectionStubs {
      * as an ordinary call would, so stubs and policy apply, with Java 8's reflection frames on
      * the stack while it runs.
      */
-    private static Object methodOperation(VirtualMachine vm, CallContext ctx) {
+    private static Object methodOperation(VirtualMachine vm, CallContext ctx, SimGenericTypes generics) {
         if (isAccessCall(ctx.name)) {
             return accessAnswer(ctx.name);
         }
@@ -612,12 +621,24 @@ final class ReflectionStubs {
             }
             case "getName":
                 return method.name;
-            case "getParameterTypes", "getGenericParameterTypes":
+            case "getParameterTypes":
                 return mirrorsOf(vm, method.argTypes);
+            case "getGenericParameterTypes":
+                return genericParameters(vm, generics, method);
             case "getParameterCount":
                 return method.argTypes.length;
-            case "getReturnType", "getGenericReturnType":
+            case "getReturnType":
                 return vm.types.typeMirror(method.returnType);
+            case "getGenericReturnType": {
+                SimGenericTypes.MethodTypes types = generic(vm, () -> generics.methodTypes(method));
+                return types != null ? types.result() : vm.types.typeMirror(method.returnType);
+            }
+            case "getTypeParameters":
+                return generic(vm, () -> generics.typeParameters(method));
+            case "getExceptionTypes":
+                return thrown(vm, method);
+            case "getGenericExceptionTypes":
+                return genericThrown(vm, generics, method);
             case "getModifiers":
                 return method.node.access & Modifier.methodModifiers();
             case "getDeclaringClass":
@@ -653,6 +674,91 @@ final class ReflectionStubs {
         return args;
     }
 
+    /**
+     * Reads something from a {@code Signature} attribute. One that does not parse gives the
+     * guest the error a JVM gives, at the same moment: when reflection first reads it.
+     * Obfuscators write such attributes on purpose, to break tools that read them eagerly.
+     */
+    private static <T> T generic(VirtualMachine vm, java.util.function.Supplier<T> read) {
+        try {
+            return read.get();
+        } catch (java.lang.reflect.GenericSignatureFormatError | TypeNotPresentException unreadable) {
+            throw vm.raise(unreadable);
+        }
+    }
+
+    /**
+     * {@code getGenericParameterTypes}: the signature's list if it covers every parameter, and
+     * otherwise the plain types, as the JDK answers when the compiler added parameters of its
+     * own (an inner class's outer instance) that the signature leaves out.
+     */
+    private static Object genericParameters(VirtualMachine vm, SimGenericTypes generics, GuestMethod method) {
+        SimGenericTypes.MethodTypes types = generic(vm, () -> generics.methodTypes(method));
+        return types != null && types.parameters().length == method.argTypes.length ? types.parameters() : mirrorsOf(vm, method.argTypes);
+    }
+
+    /** {@code getExceptionTypes}: the classes in the method's {@code throws} clause. */
+    private static Object[] thrown(VirtualMachine vm, GuestMethod method) {
+        List<String> names = method.node.exceptions == null ? List.of() : method.node.exceptions;
+        Object[] mirrors = new Object[names.size()];
+        for (int i = 0; i < mirrors.length; i++) {
+            mirrors[i] = vm.types.typeMirror(Type.getObjectType(names.get(i)));
+        }
+        return mirrors;
+    }
+
+    /** {@code getGenericExceptionTypes}: the signature's list if it has one, else the plain classes. */
+    private static Object genericThrown(VirtualMachine vm, SimGenericTypes generics, GuestMethod method) {
+        SimGenericTypes.MethodTypes types = generic(vm, () -> generics.methodTypes(method));
+        return types != null && types.thrown().length > 0 ? types.thrown() : thrown(vm, method);
+    }
+
+    /** How the generic-type model finds and names classes: through the type system, as the rest of reflection does. */
+    private static SimGenericTypes.Classes genericClasses(VirtualMachine vm) {
+        return new SimGenericTypes.Classes() {
+            @Override
+            public java.lang.reflect.Type named(String name) {
+                boolean descriptor = name.length() == 1 || name.charAt(0) == '[';
+                return (java.lang.reflect.Type) vm.types.typeMirror(descriptor ? Type.getType(name) : Type.getObjectType(name));
+            }
+
+            @Override
+            public java.lang.reflect.Type declaringClass(java.lang.reflect.Type cls) {
+                if (cls instanceof Class<?> real) {
+                    return real.getDeclaringClass();
+                }
+                org.objectweb.asm.tree.InnerClassNode nested = nestingOf((GuestClass) cls);
+                return nested == null || nested.outerName == null ? null : named(nested.outerName);
+            }
+
+            @Override
+            public String nameOf(java.lang.reflect.Type cls) {
+                return cls instanceof Class<?> real ? real.getName() : ((GuestClass) cls).dottedName();
+            }
+
+            @Override
+            public String simpleNameOf(java.lang.reflect.Type cls) {
+                return cls instanceof Class<?> real ? real.getSimpleName() : ((GuestClass) cls).simpleName();
+            }
+
+            @Override
+            public Object enclosing(GuestClass cls) {
+                // A local or anonymous class can name the type variables of the method it is
+                // written in; any nested class, those of the class around it.
+                if (cls.node.outerClass != null && cls.node.outerMethod != null) {
+                    GuestClass outer = vm.classes.find(cls.node.outerClass);
+                    GuestMethod method = outer == null ? null : outer.declared(cls.node.outerMethod, cls.node.outerMethodDesc);
+                    if (method != null) {
+                        return method;
+                    }
+                }
+                org.objectweb.asm.tree.InnerClassNode nested = nestingOf(cls);
+                String outer = nested != null && nested.outerName != null ? nested.outerName : cls.node.outerClass;
+                return outer == null || outer.equals(cls.name) ? null : vm.classes.find(outer);
+            }
+        };
+    }
+
     private static Object[] mirrorsOf(VirtualMachine vm, Type[] types) {
         Object[] mirrors = new Object[types.length];
         for (int i = 0; i < types.length; i++) {
@@ -676,8 +782,6 @@ final class ReflectionStubs {
                 return null;
             case "getAnnotations", "getDeclaredAnnotations":
                 return new Annotation[0];
-            case "getExceptionTypes", "getGenericExceptionTypes":
-                return new Object[0];
             case "hashCode":
                 return System.identityHashCode(ctx.receiver);
             case "equals":
@@ -691,7 +795,7 @@ final class ReflectionStubs {
 
     // ------------------------------------------------------------------ Field
 
-    private static Object fieldOperation(VirtualMachine vm, CallContext ctx) {
+    private static Object fieldOperation(VirtualMachine vm, CallContext ctx, SimGenericTypes generics) {
         if (isAccessCall(ctx.name)) {
             return accessAnswer(ctx.name);
         }
@@ -751,8 +855,12 @@ final class ReflectionStubs {
         switch (ctx.name) {
             case "getName":
                 return field.name;
-            case "getType", "getGenericType":
+            case "getType":
                 return vm.types.typeMirror(type);
+            case "getGenericType": {
+                Object generic = generic(vm, () -> generics.fieldType(mirror.declaring(), field.signature));
+                return generic != null ? generic : vm.types.typeMirror(type);
+            }
             case "getModifiers":
                 return field.access & Modifier.fieldModifiers();
             case "getDeclaringClass":
@@ -769,7 +877,7 @@ final class ReflectionStubs {
      * through the VM, so stubs and policy apply, with Java 8's reflection frames on the stack
      * while the constructor runs.
      */
-    private static Object constructorOperation(VirtualMachine vm, CallContext ctx) {
+    private static Object constructorOperation(VirtualMachine vm, CallContext ctx, SimGenericTypes generics) {
         if (isAccessCall(ctx.name)) {
             return accessAnswer(ctx.name);
         }
@@ -796,8 +904,16 @@ final class ReflectionStubs {
             }
             case "getName":
                 return constructor.owner.dottedName();
-            case "getParameterTypes", "getGenericParameterTypes":
+            case "getParameterTypes":
                 return mirrorsOf(vm, constructor.argTypes);
+            case "getGenericParameterTypes":
+                return genericParameters(vm, generics, constructor);
+            case "getTypeParameters":
+                return generic(vm, () -> generics.typeParameters(constructor));
+            case "getExceptionTypes":
+                return thrown(vm, constructor);
+            case "getGenericExceptionTypes":
+                return genericThrown(vm, generics, constructor);
             case "getParameterCount":
                 return constructor.argTypes.length;
             case "getModifiers":

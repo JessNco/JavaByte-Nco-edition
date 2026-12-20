@@ -57,7 +57,7 @@ Everything here also works for a person; it is just written as a procedure.
    | `native.call` events and little else | The logic is in native code. For a 64-bit Windows DLL, rerun with the `native-bridge` plugin (docs/NATIVE.md); otherwise report the library details from `native.load-library` |
    | `thread.stopped` with "would block forever", or outcome `blocked` | That thread was waiting for something no other thread provides, often a network reply; supply it |
    | `process.exec` with `matchedRule: none` for a command whose answer the sample uses | Add a `processes` rule with the output a real machine gives |
-| A value in an event ends in `...(N chars)` or `...(N bytes)` | Raise `trace.previewLength` |
+   | A value in an event ends in `...(N chars)` or `...(N bytes)` | Raise `trace.previewLength` |
    | Event `crypto.not-recorded` | The sample hashes or decrypts in a long loop and later hashes, MACs and partial cipher output were left out. Keys and final output are still there; raise `limits.maxEventsPerCategory` to see more |
    | `gap.unsupported` naming WebSocket | WebSocket is not simulated. Look for the address in `string.returned` events |
    | A mod class whose work starts in its constructor (a Forge `@Mod` class) | Use `type: method` with `method: '<init>'`. Parameters you give no value for, whose class is missing, become placeholders |

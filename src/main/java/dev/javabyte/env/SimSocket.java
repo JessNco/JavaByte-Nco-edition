@@ -33,12 +33,23 @@ public final class SimSocket extends Socket {
     private boolean connected;
     private boolean closed;
     private int soTimeout;
+    /** The channel this socket belongs to; null for a socket made as a socket. */
+    private SocketChannel channel;
 
     /** An unconnected simulated socket; {@code connect} asks the network simulator for the conversation. */
     public SimSocket(NetworkSimulator network) throws SocketException {
         super((SocketImpl) null);
         this.network = network;
         network.track(this);
+    }
+
+    /**
+     * The socket behind a simulated channel, which {@code SocketChannel.socket()} gives; its
+     * {@code getChannel()} gives the channel back, as a real pair does.
+     */
+    SimSocket(NetworkSimulator network, SocketChannel channel) throws SocketException {
+        this(network);
+        this.channel = channel;
     }
 
     /** Connects to a host given by name or literal address. */
@@ -77,7 +88,7 @@ public final class SimSocket extends Socket {
     @Override public int getLocalPort() { return connected ? 49731 : -1; }
     @Override public SocketAddress getRemoteSocketAddress() { return connected ? new InetSocketAddress(address, port) : null; }
     @Override public SocketAddress getLocalSocketAddress() { return connected ? new InetSocketAddress(getLocalAddress(), 49731) : null; }
-    @Override public SocketChannel getChannel() { return null; }
+    @Override public SocketChannel getChannel() { return channel; }
 
     @Override
     public InputStream getInputStream() throws IOException {
@@ -113,6 +124,15 @@ public final class SimSocket extends Socket {
         if (!closed) {
             closed = true;
             report();
+            if (channel != null && channel.isOpen()) {
+                // Closing the socket of a channel closes the channel, which closes this socket
+                // again; by then it is closed and the second call does nothing.
+                try {
+                    channel.close();
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
         }
     }
 

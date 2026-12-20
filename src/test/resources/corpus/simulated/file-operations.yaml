@@ -12,7 +12,7 @@ stages:
       maxGaps: 0
       stdout:
         - '^mkdirs true true true false$'
-        - '^streams \[line one\]\[line two\]\[line three\] 28 28 l 4 o$'
+        - '^streams \[line one\]\[line two\]\[line three\] 29 29 l 4 o$'
         - '^rename true false true renamed\.txt ops true true true$'
         - '^list \[renamed\.txt, sub\] 1 2 false null$'
         - '^delete false true true true false$'   # a directory with contents cannot be deleted

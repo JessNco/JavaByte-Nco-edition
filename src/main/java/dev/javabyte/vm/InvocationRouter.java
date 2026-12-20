@@ -271,7 +271,15 @@ public final class InvocationRouter {
         if (!permitted) {
             blocked(owner, "<init>", desc, "constructor", args);
         }
-        pending.resolved = vm.shells.instantiate(pending.state, permitted ? owner : null, desc, args);
+        // A JDK constructor that takes the JVM's default charset would take the analysis
+        // JVM's. The sibling that names a charset is run instead, with the guest's, as the
+        // stubs do for "new" on the same classes. It is the same constructor with one more
+        // argument, so the judgement above covers it.
+        dev.javabyte.stubs.TextStubs.Call explicit =
+                permitted ? dev.javabyte.stubs.TextStubs.withCharset(vm, owner, desc, args) : null;
+        pending.resolved = explicit != null
+                ? vm.shells.instantiate(pending.state, owner, explicit.desc(), explicit.args())
+                : vm.shells.instantiate(pending.state, permitted ? owner : null, desc, args);
     }
 
     /** Creates an instance of a JDK class, subject to hooks, stubs and policy. */
@@ -429,6 +437,15 @@ public final class InvocationRouter {
             return placeholderResult(desc, null);
         }
         if (isMirror(receiver) && !"java/lang/Object".equals(owner)) {
+            // A class or member object of the sample's, called through an interface or a
+            // superclass of what it stands for: gd.getTypeParameters() on a GenericDeclaration
+            // that is a class, member.getName() on a Member that is a method. The stub for the
+            // class it stands for answers, as it does when the call names that class.
+            Class<?> imitated = vm.types.reflectionClassOf(receiver);
+            Class<?> named = imitated == null ? null : vm.host.findClass(owner);
+            if (named != null && named != imitated && named.isAssignableFrom(imitated)) {
+                return hostCall(Type.getInternalName(imitated), name, desc, receiver, args, special);
+            }
             return gap("unsupported operation on " + vm.types.nameOf(receiver) + ": " + name + desc, desc);
         }
         // Objects supplied by the emulator's own simulations are safe by construction. This is

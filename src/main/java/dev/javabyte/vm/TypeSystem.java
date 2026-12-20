@@ -269,6 +269,15 @@ public final class TypeSystem {
         return null;
     }
 
+    /**
+     * The reflection class that a class or member object of the sample's stands for
+     * ({@code Class}, {@code Method}, {@code Constructor}, {@code Field}), or null for anything else.
+     */
+    public Class<?> reflectionClassOf(Object value) {
+        return value instanceof GuestClass || value instanceof Mirrors.MethodMirror
+                || value instanceof Mirrors.ConstructorMirror || value instanceof Mirrors.FieldMirror ? imitatedClass(value) : null;
+    }
+
     /** For emulator objects that imitate a JDK type without extending it, the type they imitate. */
     private Class<?> imitatedClass(Object value) {
         if (value instanceof GuestClass) {

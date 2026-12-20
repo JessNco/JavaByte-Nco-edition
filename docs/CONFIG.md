@@ -108,7 +108,7 @@ which may be 0.
 | `userName` | `admin` | `user.name` and the home directory |
 | `hostName` | `DESKTOP-4QK7B2M` | Computer name |
 | `samplePath` | Downloads folder | Where the sample believes its own file is |
-| `properties` | `{}` | Extra or overriding `System.getProperty` values |
+| `properties` | `{}` | Extra or overriding `System.getProperty` values. `file.encoding` also sets the charset the sample gets when it names none (windows-1252 on Windows, UTF-8 on Linux and for Java 18 or later), and `line.separator` the line ending `println` and `%n` write |
 | `env` | `{}` | Extra or overriding environment variables |
 | `files` | `[]` | Files that exist before the run |
 | `directories` | `[]` | Directories that exist before the run |

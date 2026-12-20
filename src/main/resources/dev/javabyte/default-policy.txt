@@ -102,6 +102,13 @@ java/lang/invoke/ConstantCallSite
 java/lang/invoke/MutableCallSite
 java/lang/invoke/VolatileCallSite
 java/lang/invoke/*Exception
+# The parts of a generic type: metadata only. For the sample's own classes the emulator makes
+# them from the class file's signatures (dev.javabyte.env.SimGenericTypes).
+java/lang/reflect/ParameterizedType
+java/lang/reflect/TypeVariable
+java/lang/reflect/WildcardType
+java/lang/reflect/GenericArrayType
+java/lang/reflect/GenericDeclaration
 
 # ---------------------------------------------------------------- numbers, text, time
 java/math/**
@@ -313,6 +320,9 @@ java/net/InetSocketAddress#getHostName,getHostString,getPort,getAddress,toString
 java/net/SocketAddress
 java/net/*Exception
 !java/net/URL#openConnection,openStream,getContent,setURLStreamHandlerFactory
+# The names of socket options: constants that a simulated socket or channel is given.
+java/net/SocketOption
+java/net/StandardSocketOptions
 # java.net.http: requests, headers, body publishers and body handlers are data and in-memory
 # streams, so they run for real. Their file variants (BodyPublishers.ofFile, BodyHandlers.ofFile
 # and ofFileDownload, BodySubscribers.ofFile) are stubs that use the virtual disk; were a stub

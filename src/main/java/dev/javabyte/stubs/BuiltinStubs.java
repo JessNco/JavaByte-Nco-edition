@@ -28,5 +28,7 @@ public final class BuiltinStubs {
         RandomStubs.install(vm);
         AtomicStubs.install(vm);
         TimeStubs.install(vm);
+        // Last, because it wraps formatting stubs installed above.
+        TextStubs.install(vm);
     }
 }

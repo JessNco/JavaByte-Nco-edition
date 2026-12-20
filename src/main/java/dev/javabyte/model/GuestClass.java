@@ -19,11 +19,15 @@ import org.objectweb.asm.tree.MethodNode;
  * An interpreted class. Also serves as the guest's {@code java.lang.Class} object for that class,
  * since a real {@code Class} cannot exist for code the host JVM never loaded.
  *
+ * <p>It implements {@code java.lang.reflect.Type}, as {@code Class} does, so that it can stand
+ * where a generic type names a class: as the raw type or an argument of a
+ * {@code ParameterizedType} that the emulator makes for a signature of the sample's.
+ *
  * <p>Supertypes are linked on first use rather than at load time. Loaders that define classes at
  * run time frequently define a subclass before its parent, and eager linking would wrongly treat
  * the not-yet-defined parent as missing.
  */
-public final class GuestClass {
+public final class GuestClass implements java.lang.reflect.Type {
 
     /** Initialisation state, mirroring the JVM's class initialisation procedure (JVMS 5.5). */
     public enum InitState { UNINITIALISED, IN_PROGRESS, INITIALISED, FAILED }
@@ -283,6 +287,23 @@ public final class GuestClass {
 
     public String dottedName() {
         return name.replace('/', '.');
+    }
+
+    /** As {@code Class.getTypeName()}; JDK code that prints a generic type asks each class in it for this. */
+    @Override
+    public String getTypeName() {
+        return dottedName();
+    }
+
+    /** As {@code Class.getSimpleName()}: the name in the source, which for an anonymous class is empty. */
+    public String simpleName() {
+        for (org.objectweb.asm.tree.InnerClassNode nested : node.innerClasses) {
+            if (nested.name.equals(name)) {
+                return nested.innerName == null ? "" : nested.innerName;
+            }
+        }
+        String dotted = dottedName();
+        return dotted.substring(dotted.lastIndexOf('.') + 1);
     }
 
     // ------------------------------------------------------------------ methods

@@ -158,6 +158,9 @@ wrong.
 | `remote-jar-off` | By default a `jar:http://...!/entry` link fetches nothing: the attempt is recorded once for each archive, the sample gets a refused connection and never its own file at that path |
 | `constructor-entry` | A constructor as the entry point, as for a Forge mod class; the framework object it is passed is a placeholder |
 | `odd-strings` | A decoded string holding half a surrogate pair; the trace and report are still written and keep the value |
+| `legacy-text` | The default charset and line ending are the simulated machine's: a string obfuscator that goes through `new String(bytes)` decodes its address on Windows-1252, and a dropped batch file has CR LF; on the Linux machine UTF-8 and LF |
+| `typed-config` | A sample that reads its configuration with a `TypeToken`-style class: generic superclass, field, method and interface types of its own classes are what a JVM reports |
+| `nio-rat` | A command loop over `SocketChannel` (blocking, then with a `Selector`) and over `AsynchronousSocketChannel`: the endpoint, the bytes sent and the scripted answers are in the report |
 | `socket-rat`, `socket-rat-tls`, `socket-rat-reconnect` | Binary protocol over a socket; TLS; reconnect loop |
 | `stealer` | Credential file theft, in-memory zip, AES-GCM, HTTPS upload |
 | `ransom` | Directory walk, file encryption, note, backup removal |

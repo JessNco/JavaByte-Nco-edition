@@ -70,13 +70,13 @@ final class FileStubs {
         stubs.on("java/io/FileOutputStream", "<init>", ctx ->
                 openOutput(fs, path(ctx.arg(0)), ctx.argCount() > 1 && ctx.boolArg(1)));
         stubs.on("java/io/FileReader", "<init>", ctx ->
-                new InputStreamReader(openInput(fs, path(ctx.arg(0))), charsetArg(ctx, 1)));
+                new InputStreamReader(openInput(fs, path(ctx.arg(0))), charsetArg(ctx, 1, vm.env.defaultCharset())));
         stubs.on("java/io/FileWriter", "<init>", ctx -> {
             boolean append = false;
             for (Object arg : ctx.args) {
                 append |= arg instanceof Integer flag && flag != 0;
             }
-            return new OutputStreamWriter(openOutput(fs, path(ctx.arg(0)), append), charsetArg(ctx, 1));
+            return new OutputStreamWriter(openOutput(fs, path(ctx.arg(0)), append), charsetArg(ctx, 1, vm.env.defaultCharset()));
         });
         stubs.on("java/io/RandomAccessFile", "<init>", ctx -> {
             String path = path(ctx.arg(0));
@@ -89,15 +89,15 @@ final class FileStubs {
 
         // Only the overloads whose first argument names a file are redirected.
         stubs.on("java/io/PrintStream", "<init>", ctx -> isPathArg(ctx.arg(0))
-                ? new PrintStream(openOutput(fs, path(ctx.arg(0)), false), false, charsetArg(ctx, 1)) : ctx.proceed());
+                ? new PrintStream(openOutput(fs, path(ctx.arg(0)), false), false, charsetArg(ctx, 1, vm.env.defaultCharset())) : ctx.proceed());
         stubs.on("java/io/PrintWriter", "<init>", ctx -> isPathArg(ctx.arg(0))
-                ? new PrintWriter(new OutputStreamWriter(openOutput(fs, path(ctx.arg(0)), false), charsetArg(ctx, 1)))
+                ? new PrintWriter(new OutputStreamWriter(openOutput(fs, path(ctx.arg(0)), false), charsetArg(ctx, 1, vm.env.defaultCharset())))
                 : ctx.proceed());
         stubs.on("java/util/Formatter", "<init>", ctx -> ctx.argCount() > 0 && isPathArg(ctx.arg(0))
-                ? new java.util.Formatter(new PrintStream(openOutput(fs, path(ctx.arg(0)), false), false, charsetArg(ctx, 1)))
+                ? new java.util.Formatter(new PrintStream(openOutput(fs, path(ctx.arg(0)), false), false, charsetArg(ctx, 1, vm.env.defaultCharset())))
                 : ctx.proceed());
         stubs.on("java/util/Scanner", "<init>", ctx -> ctx.arg(0) instanceof File || ctx.arg(0) instanceof Path
-                ? new Scanner(openInput(fs, path(ctx.arg(0))), charsetArg(ctx, 1)) : ctx.proceed());
+                ? new Scanner(openInput(fs, path(ctx.arg(0))), charsetArg(ctx, 1, vm.env.defaultCharset())) : ctx.proceed());
 
         // Archive classes need a real file. A private temporary copy of the virtual file's bytes
         // is used; it holds only data the emulator already has in memory.
@@ -197,7 +197,17 @@ final class FileStubs {
         return new SimPath(fs, path);
     }
 
+    /** The charset argument at that position; UTF-8 without one, which is what {@code java.nio.file.Files} uses. */
     private static Charset charsetArg(CallContext ctx, int index) {
+        return charsetArg(ctx, index, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * The charset argument at that position, or else the given one. The {@code java.io}
+     * classes that open a file by name use the JVM's default charset when given none, and for
+     * the guest that is {@code GuestEnvironment.defaultCharset()}.
+     */
+    private static Charset charsetArg(CallContext ctx, int index, Charset otherwise) {
         if (ctx.argCount() > index) {
             if (ctx.arg(index) instanceof Charset charset) {
                 return charset;
@@ -206,7 +216,7 @@ final class FileStubs {
                 return Charset.forName(name);
             }
         }
-        return StandardCharsets.UTF_8;
+        return otherwise;
     }
 
     private static FileNotFoundException notFound(VirtualFileSystem fs, String path) {

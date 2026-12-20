@@ -1,0 +1,16 @@
+description: A sample reads its server list through generic reflection, as a bundled JSON library does with a TypeToken; the generic signatures of its own classes must be there to read.
+techniques: [generic-reflection, type-token, reflection, raw-socket]
+fixture: dev.javabyte.guest.sim.TypedConfig
+stages:
+  - name: run
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^wanted java\.util\.List<dev\.javabyte\.guest\.sim\.TypedConfig\$Server>$'
+        - '^servers 2 backup\.config\.test \[8443, 9001\]$'
+        - '^labels java\.util\.Map<java\.lang\.String, \? extends java\.lang\.CharSequence> interface java\.lang\.CharSequence T java\.lang\.Comparable<T> true true$'
+        - '^cache 1 second$'
+      events:
+        - {category: net, action: connect, where: {endpoint: '^typed\.config\.test:8443$'}, because: the address comes out of the typed binding}
+        - {category: net, action: send, where: {preview: '^READY$'}}
+      maxGaps: 0

@@ -174,6 +174,14 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- An error thrown by the task of `CompletableFuture.supplyAsync` or `runAsync`, such as a
+  class whose initialiser failed (`ExceptionInInitializerError`, `NoClassDefFoundError`),
+  now fails the future, as on a JVM, where it escaped from the `supplyAsync` call itself and
+  took down the code that started the task. A mod that starts work this way on one thread and
+  then completes a future another thread waits for left that thread waiting for ever, and the
+  run ended `blocked` with "Future.join would block forever". Only exceptions were caught
+  before. The emulator's own errors (an `EmulationAbort` ending the run) still pass through.
+  `DifferentialTest` (`guest/AsyncFailures`).
 - Run-time annotations on the sample's own classes can be read: `Class.getAnnotation`,
   `getDeclaredAnnotation`, `isAnnotationPresent`, `getAnnotations` and
   `getDeclaredAnnotations`. Each answered "none", so a client mod whose module base class reads

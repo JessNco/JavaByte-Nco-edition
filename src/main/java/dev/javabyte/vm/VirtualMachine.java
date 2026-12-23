@@ -106,6 +106,7 @@ public final class VirtualMachine {
         classes.setLoadListener((cls, origin) -> hooks.attach(cls));
         classes.setMissingClassResolver(this::loadThroughGuestLoaders);
         events.setCallerSupplier(this::callerLocation);
+        events.steering().bind(this::currentStack, this::instructionCount);
     }
 
     // ------------------------------------------------------------------ thread binding
@@ -197,6 +198,41 @@ public final class VirtualMachine {
             text.append(i == 0 ? "" : " < ").append(trace[i]);
         }
         return text.toString();
+    }
+
+    /** Adds a wait that nothing ended, or a spent budget, to the report's {@code blockers[]}. */
+    public void reportStopped(String run, EmulationAbort abort) {
+        String outcome = switch (abort.reason) {
+            case SLEEP_BUDGET -> "kept sleeping until limits.maxSleeps ran out";
+            case SILENT_LOOP -> "looped without doing anything until limits.maxSilentInstructions ran out";
+            case BLOCKED -> "waited for something that would never happen";
+            case TIMEOUT -> "was still running when limits.timeoutSeconds ran out";
+            case INSTRUCTION_LIMIT -> "was still running when limits.maxInstructions ran out";
+            default -> null; // the sample's own exit, a stop request or a refusal: nothing to get past
+        };
+        if (outcome != null) {
+            events.steering().stopped(run, abort.where, dev.javabyte.report.Steering.Ending.WAIT, outcome);
+        }
+    }
+
+    /** Adds an exception nothing caught to the report's {@code blockers[]}. */
+    public void reportFailed(String run, Object thrown) {
+        Throwable cause = thrown instanceof Throwable throwable ? throwable : null;
+        String where = null;
+        // The innermost cause is where it went wrong; a failed initialiser or a reflective
+        // call only wraps it.
+        for (int depth = 0; cause != null && depth < 10; depth++) {
+            for (StackTraceElement frame : cause.getStackTrace()) {
+                String owner = frame.getClassName().replace('.', '/');
+                if (classes.contains(owner)) {
+                    where = owner + '.' + frame.getMethodName() + (frame.getLineNumber() >= 0 ? ":" + frame.getLineNumber() : "");
+                    break;
+                }
+            }
+            cause = cause.getCause() == cause ? null : cause.getCause();
+        }
+        events.steering().stopped(run, where, dev.javabyte.report.Steering.Ending.FAILURE,
+                "ended with an uncaught " + types.nameOf(thrown));
     }
 
     /** ", at <stack>" for the end of a run limit's message, or "" between entry points. */

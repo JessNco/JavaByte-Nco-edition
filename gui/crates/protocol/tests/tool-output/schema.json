@@ -372,12 +372,16 @@
     "path" : "hooks[].action",
     "type" : "string",
     "default" : "return",
-    "allowed" : [ "return", "skip", "throw", "trace" ],
-    "description" : "return: skip the method and give back value. skip: do nothing. throw: raise the exception class named in value. trace: run it normally and record its calls."
+    "allowed" : [ "return", "skip", "throw", "run-argument", "trace" ],
+    "description" : "return: skip the method and give back value. skip: do nothing. throw: raise the exception class named in value. run-argument: do not run the method, but run the Runnable, Callable, Supplier or Consumer it was given. trace: run it normally and record its calls."
   }, {
     "path" : "hooks[].value",
     "type" : "any",
     "description" : "For return: the value to give back. For throw: the exception class name."
+  }, {
+    "path" : "hooks[].argument",
+    "type" : "integer",
+    "description" : "For run-argument: which argument to run, counted from 0. Empty means the first that can be run."
   }, {
     "path" : "trace",
     "type" : "object",

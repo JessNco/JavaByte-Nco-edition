@@ -29,6 +29,8 @@ public final class VirtualFileSystem {
         public long modified;
         /** True if the guest created or changed it; such files are saved as dropped artifacts. */
         public boolean touchedByGuest;
+        /** True for a file from {@code environment.files}, an override the report has to name when it is used. */
+        boolean fromConfig;
 
         Node(String path, boolean directory, byte[] data, long modified) {
             this.path = path;
@@ -199,6 +201,17 @@ public final class VirtualFileSystem {
         nodes.put(key(path), new Node(absolute(path), false, data, now));
     }
 
+    /** Marks a file as one the config supplied ({@code environment.files}). */
+    public void markFromConfig(String path) {
+        node(path).fromConfig = true;
+    }
+
+    private void countIfFromConfig(Node node) {
+        if (node.fromConfig && !node.touchedByGuest) {
+            events.steering().took("environment.files", node.path);
+        }
+    }
+
     /** Adds a folder and its parents as part of the machine, not as something the guest made. */
     public void addDirectory(String path) {
         for (String current = path == null ? null : absolute(path); current != null; current = parent(current)) {
@@ -218,6 +231,11 @@ public final class VirtualFileSystem {
      */
     public boolean exists(String path) {
         boolean exists = nodes.containsKey(key(path));
+        if (exists) {
+            countIfFromConfig(nodes.get(key(path)));
+        } else {
+            events.steering().fileMissing(absolute(path));
+        }
         events.addOnce("exists:" + key(path), "file", "check", "path", absolute(path), "exists", exists);
         return exists;
     }
@@ -237,8 +255,10 @@ public final class VirtualFileSystem {
         Node node = node(path);
         if (node == null || node.directory) {
             events.addOnce("miss:" + key(path), "file", "read-missing", "path", absolute(path));
+            events.steering().fileMissing(absolute(path));
             return null;
         }
+        countIfFromConfig(node);
         events.addOnce("read:" + key(path), "file", "read", "path", node.path, "size", node.data.length);
         return node.data;
     }

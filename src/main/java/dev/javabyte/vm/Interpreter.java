@@ -73,6 +73,11 @@ public final class Interpreter {
         vm.pushFrame(frame);
         try {
             return run(frame);
+        } catch (EmulationAbort abort) {
+            if (abort.where == null) {
+                abort.where = frame.location();
+            }
+            throw abort;
         } finally {
             vm.popFrame(stack, depth);
         }

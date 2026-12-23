@@ -556,6 +556,20 @@ Notable changes, newest first. The report's JSON layout has its own version,
   are brought up to date.
 
 ### Added
+- `blockers[]` in the report: for each entry point, task or static initialiser that ended early
+  (sleep budget, silent loop, a wait that never ends, a spent limit, an uncaught exception),
+  where it was, why in a sentence, and where possible a config fragment to paste into the next
+  run. The reason is worked out from what the emulator had to make up shortly before: a task
+  handed to a placeholder, a placeholder's null or zero, a file that is not there, an empty web
+  reply.
+- `interventions[]` in the report: the overrides that took effect, with counts, so that a
+  finding can name them. The text summary shows both.
+- Hook action `run-argument`: runs the `Runnable`, `Callable`, `Supplier` or `Consumer` a
+  method was given instead of the method. For work handed to a class that is missing. The new
+  key `hooks[].argument` chooses the argument.
+- A hook can name the class a placeholder stands for, or the sample's class whose missing
+  superclass has the method, whatever class the call names.
+- "Steering a run" in `AGENTS.md`. Tests: `SteeringTest`.
 - `java.net.http.HttpClient` is simulated. `newHttpClient()` and `newBuilder()` give a client
   answered by the same `network.http` rules as `HttpURLConnection`, and each request is a
   `net.http` event with its method, URL, headers and body. Requests, body publishers and body

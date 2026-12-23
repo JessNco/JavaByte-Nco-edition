@@ -562,11 +562,13 @@ public final class Emulator {
             } catch (GuestThrow thrown) {
                 vm.events.add("lifecycle", "initialiser-failed", "class", name, "exception", vm.types.nameOf(thrown.value),
                         "message", Scheduler.messageOf(thrown));
+                vm.reportFailed("clinit-sweep", thrown.value);
             } catch (EmulationAbort abort) {
                 if (!abort.reason.taskScoped) {
                     throw abort;
                 }
                 vm.events.add("lifecycle", "initialiser-stopped", "class", name, "reason", abort.getMessage());
+                vm.reportStopped("clinit-sweep", abort);
             }
         }
     }
@@ -586,9 +588,11 @@ public final class Emulator {
             // An uncaught exception ends that thread of execution on a real JVM too.
             report.addRun(label, "uncaught-exception",
                     vm.types.nameOf(thrown.value) + ": " + Scheduler.messageOf(thrown) + traceOf(thrown), vm.instructionCount() - before);
+            vm.reportFailed(label, thrown.value);
             return false;
         } catch (EmulationAbort abort) {
             report.addRun(label, abort.reason.name().toLowerCase().replace('_', '-'), abort.detail, vm.instructionCount() - before);
+            vm.reportStopped(label, abort);
             return !abort.reason.taskScoped;
         } catch (ConfigException e) {
             report.addRun(label, "config-error", e.getMessage(), 0);

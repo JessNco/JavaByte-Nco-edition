@@ -327,12 +327,16 @@ public final class EmulatorConfig {
         public String method;
 
         @ConfigDoc(value = "return: skip the method and give back value. skip: do nothing. throw: raise the exception "
-                + "class named in value. trace: run it normally and record its calls.",
-                allowed = {"return", "skip", "throw", "trace"})
+                + "class named in value. run-argument: do not run the method, but run the Runnable, Callable, Supplier or "
+                + "Consumer it was given. trace: run it normally and record its calls.",
+                allowed = {"return", "skip", "throw", "run-argument", "trace"})
         public String action = "return";
 
         @ConfigDoc("For return: the value to give back. For throw: the exception class name.")
         public Object value;
+
+        @ConfigDoc("For run-argument: which argument to run, counted from 0. Empty means the first that can be run.")
+        public Integer argument;
     }
 
     /** What to record beyond behavioural events. */

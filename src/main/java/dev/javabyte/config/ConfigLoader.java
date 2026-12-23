@@ -198,6 +198,12 @@ public final class ConfigLoader {
             if (config.hooks.get(i).method == null) {
                 found.add(new Problem("hooks[" + i + "].method", "hooks[" + i + "].method is required: every hook needs a method pattern"));
             }
+            Integer argument = config.hooks.get(i).argument;
+            if (argument != null && argument < 0) {
+                found.add(new Problem("hooks[" + i + "].argument", "hooks[" + i + "].argument counts from 0, found " + argument));
+            } else if (argument != null && !"run-argument".equals(config.hooks.get(i).action)) {
+                found.add(new Problem("hooks[" + i + "].argument", "hooks[" + i + "].argument is only for the action 'run-argument'"));
+            }
         }
         EmulatorConfig.Limits limits = config.limits;
         positive(found, "limits.maxInstructions", limits.maxInstructions);

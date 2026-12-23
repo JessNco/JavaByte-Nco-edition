@@ -286,18 +286,32 @@ Anything that reaches the disk, the network, another process or a thread needs a
 | Key | Meaning |
 | --- | --- |
 | `method` | Glob over `owner.name` or `owner.name(descriptor)`; `*` matches any text. Required |
-| `action` | `return`, `skip`, `throw` or `trace` |
+| `action` | `return`, `skip`, `throw`, `run-argument` or `trace` |
 | `value` | For `return`: the value. For `throw`: an exception class name |
+| `argument` | For `run-argument`: which argument to run, counted from 0. Default: the first that can be run |
 
 - `return` makes the method return `value` without running.
 - `skip` makes it return zero, false or null.
 - `throw` makes it throw a new instance of the named exception.
+- `run-argument` runs the task the method was given instead of the method: `Runnable.run`,
+  `Callable.call`, `Supplier.get`, or `Consumer.accept` with null. Use it where a missing
+  library would have run the task later, such as a game's `execute(Runnable)`. The task runs at
+  once, on the thread that made the call, and an exception it throws reaches the caller. The
+  method returns the task's result if its return type can hold it, and otherwise what `skip`
+  returns, also when no argument can be run. The task is the sample's code and is interpreted
+  like the rest.
 - `trace` logs each call with arguments and result to `trace.log`.
 
 In `method`, `*` matches any text and `?` matches exactly one character. The same pattern
 syntax is used by plugins (`vm.hooks.add`, `vm.natives.register`). A plugin hook with action
-`trace` records calls like a config trace hook; any action other than return, skip, throw or
-trace is rejected.
+`trace` records calls like a config trace hook; any action other than return, skip, throw,
+run-argument or trace is rejected. `run-argument` from a plugin runs the first argument it can.
+
+A hook works on methods of missing classes as well as on interpreted ones. Name the class that
+the `policy.phantom-call` event names, or the `class` of a `gap.phantom-superclass-call`. It
+does not replace the constructor of a missing class. When a run stops early, `blockers[]` in
+the report often holds a hook to paste here, and `interventions[]` lists the hooks that fired;
+see "Steering a run" in [AGENTS.md](../AGENTS.md#steering-a-run).
 
 Hooks apply to interpreted methods, including methods of classes defined at run time, and to
 JDK methods.

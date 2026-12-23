@@ -305,7 +305,7 @@ public final class InvocationRouter {
     /** Runs an interpreted method, applying hooks, native handling and tracing. */
     public Object callGuest(GuestMethod method, Object receiver, Object[] args) {
         if (method.hook != null) {
-            return applyHook((Hooks.Hook) method.hook, method.id, method.returnType);
+            return applyHook((Hooks.Hook) method.hook, method.id, method.desc, args);
         }
         if (method.isNative) {
             return callNative(method, receiver, args);
@@ -414,7 +414,7 @@ public final class InvocationRouter {
         }
         Hooks.Hook hook = vm.hooks.forHost(owner, name, desc);
         if (hook != null) {
-            return applyHook(hook, owner + '.' + name + desc, Type.getReturnType(desc));
+            return applyHook(hook, owner + '.' + name + desc, desc, args);
         }
         Stub stub = vm.stubs.find(owner, name, desc, vm.host::findClass);
         if (stub != null) {
@@ -428,13 +428,25 @@ public final class InvocationRouter {
             return runStub(byReceiver.stub(), new CallContext(vm, byReceiver.stubOwner(), name, desc, receiver, args, special));
         }
         if (receiver instanceof PhantomObject phantom) {
-            return phantomCall(phantom.type, name, desc, phantom, args);
+            // The call site may name an interface or a superclass of what the placeholder stands
+            // for. The report names the placeholder's class, so a hook on that has to work too.
+            Hooks.Hook byType = vm.hooks.forHost(phantom.type, name, desc);
+            return byType != null ? applyHook(byType, phantom.type + '.' + name + desc, desc, args)
+                    : phantomCall(phantom.type, name, desc, phantom, args);
         }
         if (receiver instanceof PlainObject plain) {
             // The method belongs to a superclass the sample expects but which is not available.
+            // A hook can name the sample's class, which is all that its code shows.
+            String method = plain.javabyte$state().type.name + '.' + name + desc;
+            Hooks.Hook byType = vm.hooks.forHost(plain.javabyte$state().type.name, name, desc);
+            if (byType != null) {
+                return applyHook(byType, method, desc, args);
+            }
             vm.events.addOnce(owner + name + desc, "gap", "phantom-superclass-call",
                     "class", plain.javabyte$state().type.name, "method", owner + '.' + name + desc);
-            return placeholderResult(desc, null);
+            Object result = placeholderResult(desc, null);
+            vm.events.steering().placeholderAnswered(method, desc, args, result);
+            return result;
         }
         if (isMirror(receiver) && !"java/lang/Object".equals(owner)) {
             // A class or member object of the sample's, called through an interface or a
@@ -787,7 +799,9 @@ public final class InvocationRouter {
      */
     private Object phantomCall(String type, String name, String desc, PhantomObject receiver, Object[] args) {
         refusedOnce(type + name + desc, args, "phantom-call", "method", type + '.' + name + desc);
-        return placeholderResult(desc, receiver);
+        Object result = placeholderResult(desc, receiver);
+        vm.events.steering().placeholderAnswered(type + '.' + name + desc, desc, args, result);
+        return result;
     }
 
     /**
@@ -982,7 +996,12 @@ public final class InvocationRouter {
         return vm.classes.contains(name) || (vm.host.findClass(name) != null && vm.policy.knowsClass(name));
     }
 
-    private Object applyHook(Hooks.Hook hook, String id, Type returnType) {
+    private Object applyHook(Hooks.Hook hook, String id, String desc, Object[] args) {
+        Type returnType = Type.getReturnType(desc);
+        vm.events.steering().took("hooks", hook.method() + ' ' + hook.action());
+        if (hook.action().equals("run-argument")) {
+            return runArgument(hook, id, desc, args);
+        }
         vm.events.addOnce(id, "hook", hook.action(), "method", id, "value", String.valueOf(hook.value()));
         switch (hook.action()) {
             case "throw": {
@@ -995,6 +1014,76 @@ public final class InvocationRouter {
             default: // skip
                 return Values.zero(returnType);
         }
+    }
+
+    /** The one method of each interface in {@link dev.javabyte.report.Steering#TASK_TYPES}: name, then descriptor. */
+    private static final java.util.Map<String, String[]> TASK_METHODS = java.util.Map.of(
+            "java/lang/Runnable", new String[] {"run", "()V"},
+            "java/util/concurrent/Callable", new String[] {"call", "()Ljava/lang/Object;"},
+            "java/util/function/Supplier", new String[] {"get", "()Ljava/lang/Object;"},
+            "java/util/function/Consumer", new String[] {"accept", "(Ljava/lang/Object;)V"});
+
+    /**
+     * The hook action {@code run-argument}: instead of the method, runs the task it was given,
+     * at once and on the calling thread. For a method that a missing library would have used
+     * to run the task later, such as a game's {@code execute(Runnable)}. The task is the
+     * sample's code and is interpreted like any other; an exception it throws reaches the
+     * caller.
+     *
+     * @return the task's result if the method's return type can hold it, otherwise what
+     *         {@code skip} returns
+     */
+    private Object runArgument(Hooks.Hook hook, String id, String desc, Object[] args) {
+        Type[] types = Type.getArgumentTypes(desc);
+        Type returnType = Type.getReturnType(desc);
+        for (int i = 0; i < types.length && i < args.length; i++) {
+            String task = hook.argument() == null || hook.argument() == i ? taskType(types[i], args[i]) : null;
+            if (task == null) {
+                continue;
+            }
+            String[] method = TASK_METHODS.get(task);
+            vm.events.addOnce(id, "hook", "run-argument", "method", id, "argument", i, "ran", task + '.' + method[0]);
+            Object result = invokeVirtual(task, method[0], method[1], args[i],
+                    method[1].startsWith("()") ? new Object[0] : new Object[] {null});
+            return holds(returnType, result) ? Values.unbox(result, returnType) : Values.zero(returnType);
+        }
+        vm.events.addOnce(id, "hook", "run-argument", "method", id, "argument", hook.argument(),
+                "ran", "nothing: no Runnable, Callable, Supplier or Consumer there");
+        return Values.zero(returnType);
+    }
+
+    /** Which task interface an argument can be run as, by its declared type or else by what it is; null if none. */
+    private String taskType(Type declared, Object value) {
+        // A placeholder claims to be an instance of everything, and has nothing to run.
+        if (value == null || value instanceof PhantomObject || declared.getSort() != Type.OBJECT) {
+            return null;
+        }
+        if (TASK_METHODS.containsKey(declared.getInternalName())) {
+            return declared.getInternalName();
+        }
+        for (String task : new java.util.TreeSet<>(TASK_METHODS.keySet())) {
+            if (vm.types.isInstance(value, task)) {
+                return task;
+            }
+        }
+        return null;
+    }
+
+    /** True if a task's boxed result can be returned from a method of this type. */
+    private boolean holds(Type type, Object result) {
+        return result != null && switch (type.getSort()) {
+            case Type.VOID -> false;
+            case Type.BOOLEAN -> result instanceof Boolean;
+            case Type.CHAR -> result instanceof Character;
+            case Type.BYTE -> result instanceof Byte;
+            case Type.SHORT -> result instanceof Short;
+            case Type.INT -> result instanceof Integer;
+            case Type.LONG -> result instanceof Long;
+            case Type.FLOAT -> result instanceof Float;
+            case Type.DOUBLE -> result instanceof Double;
+            case Type.ARRAY -> vm.types.isInstance(result, type.getDescriptor());
+            default -> vm.types.isInstance(result, type.getInternalName());
+        };
     }
 
     /** Converts a YAML/JSON scalar into the interpreter value for a JVM type. */

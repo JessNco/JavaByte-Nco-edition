@@ -65,7 +65,7 @@ class VmInternalsTest {
         VirtualMachine vm = newVm();
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                 () -> vm.hooks.add("a/B.c", "tracee", null));
-        assertTrue(error.getMessage().contains("return, skip, throw or trace"), error.getMessage());
+        assertTrue(error.getMessage().contains("return, skip, throw, run-argument or trace"), error.getMessage());
     }
 
     @Test

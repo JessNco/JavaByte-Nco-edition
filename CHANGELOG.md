@@ -174,6 +174,14 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- An entry point of `type: method` that is given no value for a parameter whose class is the
+  sample's own gets an object, not `null`: built with the class's no-argument constructor, or
+  a placeholder if it has none or that fails. Only a class found nowhere got a placeholder
+  before, so an event handler run as an entry point ended at once when its event class was in
+  the sample ("Parameter specified as non-null is null", the check compiled Kotlin starts a
+  method with). The `lifecycle.entry` event names the objects made up this way in the new field
+  `supplied`. An entry point can no longer be given `null` for such a parameter. Scenario
+  `event-handler-entry`.
 - The sample's default charset is the simulated machine's, not the analysis computer's
   (GAPS 11). It is `file.encoding` from `environment.properties` if set, else windows-1252 on
   Windows and UTF-8 on Linux, and UTF-8 on Windows too when the advertised Java is 18 or

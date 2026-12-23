@@ -136,6 +136,10 @@ Event categories: `process`, `file`, `net`, `class`, `resource`, `reflect`, `cry
 
 Useful single events:
 
+- `lifecycle.entry`: `method`, and `supplied` when the config gave no value for a parameter
+  that a framework would have filled: which parameters (counted from 0) got an object `built`
+  with its own no-argument constructor or a `placeholder`. What the method does with their
+  contents is not what it does with real ones; say so in a finding, or give `args`.
 - `lifecycle.silent-loop`: `instructions`, `location`, `stack`. The guest ran that long without
   recording anything; `stack` shows the loop. Often the sign that a wait will never end.
 - `crypto.cipher-init`: `algorithm`, `mode`, `key` (hex), `iv` (hex; also when the cipher

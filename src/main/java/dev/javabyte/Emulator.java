@@ -589,7 +589,7 @@ public final class Emulator {
             report.addRun(label, "uncaught-exception",
                     vm.types.nameOf(thrown.value) + ": " + Scheduler.messageOf(thrown) + traceOf(thrown), vm.instructionCount() - before);
             vm.reportFailed(label, thrown.value);
-            return false;
+            return dispatchUncaught(vm, report, label, thrown.value);
         } catch (EmulationAbort abort) {
             report.addRun(label, abort.reason.name().toLowerCase().replace('_', '-'), abort.detail, vm.instructionCount() - before);
             vm.reportStopped(label, abort);
@@ -603,6 +603,28 @@ public final class Emulator {
             StringWriter stack = new StringWriter();
             defect.printStackTrace(new PrintWriter(stack));
             report.addRun(label, "internal-error", "at guest " + vm.callerLocation() + "\n" + stack, vm.instructionCount() - before);
+            return true;
+        }
+    }
+
+    /**
+     * Gives an exception that ended an entry point to the guest's uncaught-exception handlers
+     * (a crash handler set with {@code Thread.setDefaultUncaughtExceptionHandler}), before the
+     * queued tasks run, as a JVM calls them when its main thread dies.
+     *
+     * @return true if the whole run must stop
+     */
+    private static boolean dispatchUncaught(VirtualMachine vm, Report report, String label, Object thrown) {
+        try {
+            vm.scheduler.dispatchUncaught(thrown);
+            return false;
+        } catch (EmulationAbort abort) {
+            report.addRun(label + " (uncaught-exception handler)", abort.reason.name().toLowerCase().replace('_', '-'), abort.detail, 0);
+            return !abort.reason.taskScoped;
+        } catch (RuntimeException | Error defect) {
+            StringWriter stack = new StringWriter();
+            defect.printStackTrace(new PrintWriter(stack));
+            report.addRun(label + " (uncaught-exception handler)", "internal-error", "at guest " + vm.callerLocation() + "\n" + stack, 0);
             return true;
         }
     }

@@ -24,6 +24,8 @@ import java.util.concurrent.TimeUnit;
 public final class SimExecutor extends ScheduledThreadPoolExecutor {
 
     private boolean shutdown;
+    /** The tasks given to this executor that may still be waiting or running. */
+    private final List<SimFuture<?>> tasks = new ArrayList<>();
 
     public SimExecutor() {
         super(0);
@@ -52,6 +54,9 @@ public final class SimExecutor extends ScheduledThreadPoolExecutor {
             vm.scheduler.awaitFor(future::isCancelled, due - vm.env.clock.peekMillis(), "scheduled delay");
             future.run();
         };
+        future.rethrow = kind.equals("execute");
+        tasks.removeIf(SimFuture::isDone);
+        tasks.add(future);
         vm.scheduler.submit("executor:" + kind, future, body);
         return future;
     }
@@ -135,7 +140,29 @@ public final class SimExecutor extends ScheduledThreadPoolExecutor {
     }
 
     @Override public void shutdown() { shutdown = true; }
-    @Override public List<Runnable> shutdownNow() { shutdown = true; return List.of(); }
+    /**
+     * Tasks that have not begun are withdrawn and returned; the workers of running ones are
+     * interrupted, so a task waiting in a sleep or a blocking call ends as on a real pool.
+     */
+    @Override
+    public List<Runnable> shutdownNow() {
+        shutdown = true;
+        VirtualMachine vm = VirtualMachine.current();
+        List<Runnable> waiting = new ArrayList<>();
+        for (SimFuture<?> task : tasks) {
+            if (task.isDone()) {
+                continue;
+            }
+            if (!task.hasStarted()) {
+                task.cancel(false);
+                waiting.add(task);
+            } else if (vm != null) {
+                vm.scheduler.interrupt(task);
+            }
+        }
+        tasks.clear();
+        return waiting;
+    }
     @Override public boolean isShutdown() { return shutdown; }
     @Override public boolean isTerminated() { return shutdown; }
     @Override public boolean isTerminating() { return false; }
@@ -144,7 +171,9 @@ public final class SimExecutor extends ScheduledThreadPoolExecutor {
     public boolean awaitTermination(long timeout, TimeUnit unit) {
         VirtualMachine vm = VirtualMachine.current();
         if (vm != null) {
-            vm.scheduler.sleep(0);
+            // Running tasks get their turn; the timeout passes in virtual time if they need it.
+            vm.scheduler.awaitInterruptiblyForNanos(() -> tasks.stream().noneMatch(vm.scheduler::isAlive),
+                    unit.toNanos(timeout), "ExecutorService.awaitTermination");
         }
         return true;
     }

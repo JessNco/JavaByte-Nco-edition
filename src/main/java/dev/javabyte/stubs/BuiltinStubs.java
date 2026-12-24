@@ -27,6 +27,7 @@ public final class BuiltinStubs {
         CryptoObservers.install(vm);
         RandomStubs.install(vm);
         AtomicStubs.install(vm);
+        UnsafeStubs.install(vm);
         TimeStubs.install(vm);
         // Last, because it wraps formatting stubs installed above.
         TextStubs.install(vm);

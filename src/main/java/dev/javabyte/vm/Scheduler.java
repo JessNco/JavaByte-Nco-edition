@@ -105,6 +105,16 @@ public final class Scheduler {
     /** Threads that were waiting for a turn when {@code System.exit} was called; see {@link #runShutdownHooks}. */
     private final Deque<Carrier> setAside = new ArrayDeque<>();
     private boolean shuttingDown;
+    /** True while the queued tasks run after an entry point has returned: the guest's main thread is over. */
+    private boolean mainEnded;
+    /**
+     * Guest thread objects whose interrupt status is set. Kept here and never on the host
+     * objects, which are not running threads: a thread can be interrupted before it starts,
+     * and the main thread and pool workers have thread objects without a carrier key.
+     */
+    private final java.util.Set<Object> interrupted = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+    /** Called with a dying guest thread's object and what it threw; installed by the thread stubs. */
+    private java.util.function.BiConsumer<Object, Object> uncaughtHandler;
 
     Scheduler(VirtualMachine vm) {
         this.vm = vm;
@@ -128,6 +138,7 @@ public final class Scheduler {
     /** Resets the main thread's sleep budget; called at the start of each entry point. */
     public void beginEntry() {
         main.sleeps = 0;
+        mainEnded = false;
         vm.events.steering().newEntry();
     }
 
@@ -137,14 +148,109 @@ public final class Scheduler {
      * the guest can name it or read its properties without touching a carrier.
      */
     public Object currentThread() {
-        if (current == main) {
+        return threadOf(current);
+    }
+
+    /** The guest thread object of a carrier, made on first use for a task that is not itself a thread. */
+    private Object threadOf(Carrier carrier) {
+        if (carrier == main) {
             return mainThread();
         }
-        if (current.guestThread == null) {
-            current.guestThread = current.key instanceof Thread thread ? thread
+        if (carrier.guestThread == null) {
+            carrier.guestThread = carrier.key instanceof Thread thread ? thread
                     : new Thread("pool-1-thread-" + all.size());
         }
-        return current.guestThread;
+        return carrier.guestThread;
+    }
+
+    // ------------------------------------------------------------------ interrupts
+
+    /**
+     * {@code Thread.interrupt()}: sets the interrupt status of a guest thread. A thread waiting
+     * in a sleep, a wait, a join or a blocking call that can be interrupted finds the status
+     * at its next turn and leaves the wait with {@code InterruptedException}.
+     *
+     * @param thread a guest thread object, or the key of a task (a future) to interrupt its worker
+     */
+    public void interrupt(Object thread) {
+        if (thread == null) {
+            return;
+        }
+        Carrier carrier = thread == main.guestThread ? main : find(thread);
+        if (carrier != null && carrier.finished) {
+            return; // interrupting a thread that has ended does nothing
+        }
+        interrupted.add(carrier == null ? thread : threadOf(carrier));
+        fruitlessPolls = 0;
+    }
+
+    /**
+     * {@code Thread.isInterrupted()} and, with {@code clear}, {@code Thread.interrupted()}.
+     *
+     * @param thread a guest thread object
+     */
+    public boolean isInterrupted(Object thread, boolean clear) {
+        return clear ? interrupted.remove(thread) : interrupted.contains(thread);
+    }
+
+    /**
+     * Leaves a wait that can be interrupted if the calling thread's interrupt status is set:
+     * clears the status and throws the guest's {@code InterruptedException}.
+     */
+    private void throwIfInterrupted(String message) {
+        if (!interrupted.isEmpty() && interrupted.remove(threadOf(current))) {
+            throw vm.raise(new InterruptedException(message));
+        }
+    }
+
+    /** True if a task was ever submitted for this guest object: a thread that was started. */
+    public boolean wasStarted(Object key) {
+        return key != null && (key == main.guestThread || find(key) != null);
+    }
+
+    // ------------------------------------------------------------------ uncaught exceptions
+
+    /** Installs what runs when a guest thread dies of an exception: the guest's own handlers. */
+    public void setUncaughtHandler(java.util.function.BiConsumer<Object, Object> handler) {
+        this.uncaughtHandler = handler;
+    }
+
+    /**
+     * Gives an exception that ended the calling guest thread to the guest's uncaught-exception
+     * handlers, on that same thread, as a JVM does. Whatever a handler throws is recorded and
+     * otherwise ignored; only an abort that ends the whole run is kept for main.
+     *
+     * @param thrown the guest exception object
+     */
+    public void dispatchUncaught(Object thrown) {
+        if (uncaughtHandler == null || shuttingDown) {
+            return;
+        }
+        Carrier carrier = current;
+        try {
+            uncaughtHandler.accept(threadOf(carrier), thrown);
+        } catch (GuestThrow fromHandler) {
+            vm.events.add("thread", "handler-threw", "task", carrier.label,
+                    "exception", vm.types.nameOf(fromHandler.value), "message", messageOf(fromHandler));
+        } catch (EmulationAbort abort) {
+            if (!abort.reason.taskScoped) {
+                if (carrier == main) {
+                    throw abort;
+                }
+                pendingFatal = abort;
+            } else if (abort.reason != EmulationAbort.Reason.SHUTDOWN) {
+                vm.events.add("thread", "stopped", "task", carrier.label, "reason", abort.getMessage());
+                vm.reportStopped(carrier.label, abort);
+            }
+        } catch (RuntimeException | Error raw) {
+            if (vm.isGuestOrigin(raw)) {
+                vm.events.add("thread", "handler-threw", "task", carrier.label, "exception", raw.getClass().getName());
+            } else if (carrier == main) {
+                throw raw;
+            } else {
+                pendingFatal = raw;
+            }
+        }
     }
 
     /**
@@ -303,11 +409,25 @@ public final class Scheduler {
         return carrier != null && !carrier.finished;
     }
 
+    /** The carrier a join waits for; the main thread counts. */
+    private Carrier joinTarget(Object key) {
+        return key != null && key == main.guestThread ? main : find(key);
+    }
+
+    /**
+     * Whether a joined thread has ended. The main carrier never finishes, but the guest's main
+     * thread has ended once its entry point returned and the queued tasks are being run.
+     */
+    private boolean hasEnded(Carrier target) {
+        return target.finished || (target == main && mainEnded);
+    }
+
     /** Waits for the task for {@code key} to finish: Thread.join() and Future.get(). */
     public void join(Object key) {
-        Carrier target = find(key);
-        if (target != null && target != current) {
-            blockUntil(() -> target.finished, "join " + target.label);
+        Carrier target = joinTarget(key);
+        if (target != null && (target != current || key instanceof Thread)) {
+            // A thread that joins itself waits until it is interrupted, as on a JVM.
+            block(() -> target != current && hasEnded(target), "join " + target.label, true);
         }
     }
 
@@ -318,11 +438,12 @@ public final class Scheduler {
      * @return true if the task has finished (or was never started), false if the time ran out
      */
     public boolean join(Object key, long timeoutMillis) {
-        Carrier target = find(key);
-        if (target == null || target == current) {
-            return target == null || target.finished;
+        Carrier target = joinTarget(key);
+        if (target == null || (target == current && !(key instanceof Thread))) {
+            return target == null || hasEnded(target);
         }
-        return awaitFor(() -> target.finished, timeoutMillis, "join " + target.label);
+        long nanos = timeoutMillis > Long.MAX_VALUE / 1_000_000L ? Long.MAX_VALUE : Math.max(timeoutMillis, 0) * 1_000_000L;
+        return timedWait(() -> target != current && hasEnded(target), nanos, PATIENT_TURNS, true, "join " + target.label, true, null);
     }
 
     /** Withdraws a task that has not started yet (Future.cancel, TimerTask.cancel). */
@@ -411,6 +532,7 @@ public final class Scheduler {
             vm.events.add("thread", "uncaught-exception", "task", carrier.label,
                     "exception", vm.types.nameOf(thrown.value), "message", messageOf(thrown));
             vm.reportFailed(carrier.label, thrown.value);
+            dispatchUncaught(thrown.value);
         } catch (EmulationAbort abort) {
             if (abort.reason.taskScoped) {
                 if (abort.reason != EmulationAbort.Reason.SHUTDOWN) {
@@ -426,11 +548,14 @@ public final class Scheduler {
             if (vm.isGuestOrigin(raw)) {
                 vm.events.add("thread", "uncaught-exception", "task", carrier.label, "exception", raw.getClass().getName());
                 vm.reportFailed(carrier.label, raw);
+                dispatchUncaught(raw);
             } else {
                 pendingFatal = raw;
             }
         } finally {
             carrier.finished = true;
+            interrupted.remove(carrier.guestThread);
+            interrupted.remove(carrier.key);
             releaseMonitorsOf(carrier);
             vm.unbind();
             fruitlessPolls = 0;
@@ -486,7 +611,26 @@ public final class Scheduler {
      * forever".
      */
     public void blockUntil(BooleanSupplier ready, String what) {
-        while (!ready.getAsBoolean()) {
+        block(ready, what, false);
+    }
+
+    /**
+     * {@link #blockUntil} for a wait that {@code Thread.interrupt()} ends: the JDK's blocking
+     * calls that declare {@code InterruptedException}. As there, a thread whose interrupt
+     * status is already set does not wait at all, even if {@code ready} holds.
+     */
+    public void blockInterruptibly(BooleanSupplier ready, String what) {
+        block(ready, what, true);
+    }
+
+    private void block(BooleanSupplier ready, String what, boolean interruptible) {
+        while (true) {
+            if (interruptible) {
+                throwIfInterrupted(null);
+            }
+            if (ready.getAsBoolean()) {
+                break;
+            }
             // A thread in a timed wait will move virtual time on when everyone is stuck, which
             // may unblock this one, so "forever" is only certain when there is none.
             if (runnable.isEmpty() || (pollWasFruitless() && !anyTimedWaiter())) {
@@ -551,7 +695,12 @@ public final class Scheduler {
      * cut short by a notify is free.
      */
     public boolean awaitForNanos(BooleanSupplier ready, long timeoutNanos, String what) {
-        return timedWait(ready, timeoutNanos, PATIENT_TURNS, true, what);
+        return timedWait(ready, timeoutNanos, PATIENT_TURNS, true, what, false, null);
+    }
+
+    /** {@link #awaitForNanos} for a wait that {@code Thread.interrupt()} ends; see {@link #blockInterruptibly}. */
+    public boolean awaitInterruptiblyForNanos(BooleanSupplier ready, long timeoutNanos, String what) {
+        return timedWait(ready, timeoutNanos, PATIENT_TURNS, true, what, true, null);
     }
 
     /**
@@ -572,9 +721,12 @@ public final class Scheduler {
      *
      * @param patience   turns to give the other threads before jumping although they are busy
      * @param countJump  whether jumping to the caller's own deadline counts as a sleep
+     * @param interruptible whether an interrupt ends the wait with {@code InterruptedException}
+     * @param interruptMessage the message of that exception
      * @return the final value of {@code ready}
      */
-    private boolean timedWait(BooleanSupplier ready, long timeoutNanos, int patience, boolean countJump, String what) {
+    private boolean timedWait(BooleanSupplier ready, long timeoutNanos, int patience, boolean countJump, String what,
+            boolean interruptible, String interruptMessage) {
         dev.javabyte.env.VirtualClock clock = vm.env.clock;
         Carrier me = current;
         long start = clock.elapsedNanos();
@@ -585,7 +737,13 @@ public final class Scheduler {
         me.deadlineNanos = deadline;
         int turns = 0;
         try {
-            while (!ready.getAsBoolean()) {
+            while (true) {
+                if (interruptible) {
+                    throwIfInterrupted(interruptMessage);
+                }
+                if (ready.getAsBoolean()) {
+                    break;
+                }
                 long now = clock.elapsedNanos();
                 if (now >= deadline) {
                     return false;
@@ -604,6 +762,9 @@ public final class Scheduler {
                         if (target == deadline) {
                             if (countJump) {
                                 countSleep();
+                            }
+                            if (interruptible) {
+                                throwIfInterrupted(interruptMessage);
                             }
                             return ready.getAsBoolean();
                         }
@@ -638,17 +799,20 @@ public final class Scheduler {
      * A busy thread does not hold a sleeper back.
      */
     public void sleep(long millis) {
+        throwIfInterrupted("sleep interrupted");
         countSleep();
         // A sleeping thread is making progress in virtual time, so blocked threads keep waiting.
         fruitlessPolls = 0;
         if (millis <= 0) {
             yieldToOthers("sleep");
+            throwIfInterrupted("sleep interrupted");
             return;
         }
         long nanos = millis > Long.MAX_VALUE / 1_000_000L ? Long.MAX_VALUE : millis * 1_000_000L;
-        timedWait(() -> false, nanos, 1, false, "sleep");
+        timedWait(() -> false, nanos, 1, false, "sleep", true, "sleep interrupted");
         fruitlessPolls = 0;
         yieldToOthers("sleep");
+        throwIfInterrupted("sleep interrupted");
     }
 
     /** Charges one sleep to the current thread's budget, ending the thread when it is spent. */
@@ -661,6 +825,7 @@ public final class Scheduler {
 
     /** Runs until no guest thread is left. Called on main after each entry point returns. */
     public void drain() {
+        mainEnded = true;
         while (!runnable.isEmpty()) {
             yieldToOthers("drain");
         }
@@ -757,6 +922,19 @@ public final class Scheduler {
     }
 
     /** {@code monitorexit}, and exit from a synchronized method. */
+    /** {@code Thread.holdsLock}: whether the calling guest thread owns the object's monitor. */
+    public boolean holdsLock(Object object) {
+        Monitor monitor = monitors.get(object);
+        return monitor != null && monitor.owner == current;
+    }
+
+    /** What {@code wait} and {@code notify} throw when the caller does not own the monitor. */
+    private GuestThrow notOwner() {
+        // Java 8 gives no message; later versions say why.
+        boolean legacy = vm.env.properties.getProperty("java.specification.version", "1.8").startsWith("1.");
+        return vm.raise(legacy ? new IllegalMonitorStateException() : new IllegalMonitorStateException("current thread is not owner"));
+    }
+
     public void monitorExit(Object object) {
         Monitor monitor = monitors.get(object);
         if (monitor != null && monitor.owner == current && --monitor.count == 0) {
@@ -784,23 +962,33 @@ public final class Scheduler {
      * @param timeoutMillis 0 for no timeout
      */
     public void objectWait(Object object, long timeoutMillis) {
+        if (timeoutMillis < 0) {
+            throw vm.raise(new IllegalArgumentException("timeout value is negative"));
+        }
         Monitor monitor = monitors.get(object);
         int held = monitor != null && monitor.owner == current ? monitor.count : 0;
-        if (held > 0) {
-            monitors.remove(object);
+        if (held == 0) {
+            throw notOwner();
         }
+        throwIfInterrupted(null);
+        monitors.remove(object);
         Carrier me = current;
         me.notified = false;
         waiters.computeIfAbsent(object, key -> new ArrayList<>()).add(me);
+        GuestThrow interruption = null;
         try {
             if (timeoutMillis > 0) {
                 // A notify ends the wait early, and only the time actually waited passes on
                 // the clock. A wait that times out counts against the sleep budget only when
                 // the clock had to jump for it (see awaitForNanos).
-                awaitFor(() -> me.notified, timeoutMillis, "Object.wait");
+                long nanos = timeoutMillis > Long.MAX_VALUE / 1_000_000L ? Long.MAX_VALUE : timeoutMillis * 1_000_000L;
+                awaitInterruptiblyForNanos(() -> me.notified, nanos, "Object.wait");
             } else {
-                blockUntil(() -> me.notified, "Object.wait");
+                blockInterruptibly(() -> me.notified, "Object.wait");
             }
+        } catch (GuestThrow thrown) {
+            // Interrupted: the exception is thrown once the monitor is held again, as on a JVM.
+            interruption = thrown;
         } finally {
             List<Carrier> waiting = waiters.get(object);
             if (waiting != null) {
@@ -811,13 +999,17 @@ public final class Scheduler {
             }
             me.notified = false;
         }
-        if (held > 0) {
-            acquireMonitor(object, held);
+        acquireMonitor(object, held);
+        if (interruption != null) {
+            throw interruption;
         }
     }
 
     /** {@code Object.notify} and {@code notifyAll}. */
     public void objectNotify(Object object, boolean everyone) {
+        if (!holdsLock(object)) {
+            throw notOwner();
+        }
         List<Carrier> waiting = waiters.get(object);
         if (waiting == null) {
             return;

@@ -807,6 +807,11 @@ final class ReflectionStubs {
         if (ctx.receiver instanceof Field real) {
             String owner = Type.getInternalName(real.getDeclaringClass());
             Type type = Type.getType(real.getType());
+            if (isGetter && Modifier.isStatic(real.getModifiers()) && vm.stubs.staticField(owner, real.getName()) != null) {
+                // A static the emulator answers for itself, whatever its access on the real
+                // class: Unsafe.theUnsafe, which samples can only reach this way.
+                return vm.fields.getHostStatic(owner, real.getName(), type.getDescriptor());
+            }
             if ((isGetter || isSetter) && !Modifier.isPublic(real.getModifiers())) {
                 // Reading JDK internals would need setAccessible, which is never honoured.
                 return vm.router.blocked(owner, real.getName(), "()" + type.getDescriptor(), "field");

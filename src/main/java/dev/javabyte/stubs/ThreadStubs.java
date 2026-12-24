@@ -63,6 +63,9 @@ final class ThreadStubs {
                 built.start(vm, threads, real);
                 return null;
             }
+            if (vm.scheduler.wasStarted(target)) {
+                throw ctx.raise(new IllegalThreadStateException()); // a thread starts once
+            }
             if (target instanceof Thread real) {
                 threads.idOf(real); // ids follow start order, as they roughly do on a real JVM
             }
@@ -82,13 +85,23 @@ final class ThreadStubs {
         stubs.on(thread, "isAlive", ctx -> threads.isSystem(ctx.receiver) || vm.scheduler.isAlive(ctx.receiver) ? 1 : 0);
         stubs.on(thread, "yield", ctx -> yieldNow(vm, "Thread.yield"));
         stubs.on(thread, "onSpinWait", ctx -> yieldNow(vm, "Thread.onSpinWait"));
-        stubs.on(thread, "interrupt", ctx -> null);
-        stubs.on(thread, "isInterrupted", ctx -> 0);
-        stubs.on(thread, "interrupted", ctx -> 0);
+        stubs.on(thread, "interrupt", ctx -> {
+            if (!threads.isSystem(ctx.receiver)) {
+                vm.scheduler.interrupt(ctx.receiver);
+            }
+            return null;
+        });
+        stubs.on(thread, "isInterrupted", ctx -> vm.scheduler.isInterrupted(ctx.receiver, false) ? 1 : 0);
+        stubs.on(thread, "interrupted", ctx -> vm.scheduler.isInterrupted(vm.scheduler.currentThread(), true) ? 1 : 0);
         stubs.on(thread, "stop", ctx -> null);
         stubs.on(thread, "suspend", ctx -> null);
         stubs.on(thread, "resume", ctx -> null);
-        stubs.on(thread, "holdsLock", ctx -> 1);
+        stubs.on(thread, "holdsLock", ctx -> {
+            if (ctx.arg(0) == null) {
+                throw ctx.raise(new NullPointerException());
+            }
+            return vm.scheduler.holdsLock(ctx.arg(0)) ? 1 : 0;
+        });
         // The caller's thread group is "main", which holds the guest's threads but not the JVM's.
         stubs.on(thread, "activeCount", ctx -> vm.scheduler.liveThreads().size());
         stubs.on(thread, "enumerate", ctx -> {
@@ -106,8 +119,7 @@ final class ThreadStubs {
         installIdentity(stubs, threads);
         stubs.on(thread, "getContextClassLoader", ctx -> vm.env.appLoader);
         stubs.on(thread, "setContextClassLoader", ctx -> null);
-        stubs.on(thread, "setDefaultUncaughtExceptionHandler", ctx -> null);
-        stubs.on(thread, "getDefaultUncaughtExceptionHandler", ctx -> null);
+        installUncaughtHandlers(vm, threads);
         stubs.on(thread, "getAllStackTraces", ctx -> {
             // A real JVM always lists the caller and its own system threads; never an agent's.
             Map<Thread, StackTraceElement[]> all = new LinkedHashMap<>();
@@ -181,6 +193,64 @@ final class ThreadStubs {
         return null;
     }
 
+    private static final String HANDLER = "java/lang/Thread$UncaughtExceptionHandler";
+    private static final String HANDLER_METHOD = "(Ljava/lang/Thread;Ljava/lang/Throwable;)V";
+
+    /**
+     * Uncaught-exception handlers: a thread's own, its thread group's and the default one.
+     * Samples use them as crash handlers that report, restart or relaunch. The handlers are
+     * kept as emulator state and never set on a host thread. When a guest thread dies of an
+     * exception the scheduler asks here, and the handler runs on that guest thread, chosen as
+     * a JVM chooses it: the thread's own handler, else its group's {@code uncaughtException}
+     * (which a sample's own {@code ThreadGroup} subclass may override), which by default
+     * passes to the default handler. Without any handler a JVM prints the trace; here the
+     * {@code thread.uncaught-exception} event is the record of it.
+     */
+    private static void installUncaughtHandlers(VirtualMachine vm, GuestThreads threads) {
+        StubRegistry stubs = vm.stubs;
+        String thread = "java/lang/Thread";
+        stubs.on(thread, "setDefaultUncaughtExceptionHandler", ctx -> {
+            threads.defaultHandler = ctx.arg(0);
+            vm.events.add("thread", "uncaught-handler", "scope", "default", "set", ctx.arg(0) != null);
+            return null;
+        });
+        stubs.on(thread, "getDefaultUncaughtExceptionHandler", ctx -> threads.defaultHandler);
+        stubs.on(thread, "setUncaughtExceptionHandler", ctx -> {
+            if (ctx.arg(0) == null) {
+                threads.handlers.remove(ctx.receiver);
+            } else {
+                threads.handlers.put(ctx.receiver, ctx.arg(0));
+            }
+            return null;
+        });
+        stubs.on(thread, "getUncaughtExceptionHandler", ctx -> {
+            Object own = threads.handlers.get(ctx.receiver);
+            return own != null ? own : threads.groupOf(ctx.receiver);
+        });
+        // Reached by super.uncaughtException(...) in a sample's group and by a call on a plain
+        // group. The JDK's own would look at the analysis JVM's default handler and print there.
+        stubs.on("java/lang/ThreadGroup", "uncaughtException", ctx -> {
+            if (threads.defaultHandler != null) {
+                vm.router.invokeVirtual(HANDLER, "uncaughtException", HANDLER_METHOD, threads.defaultHandler,
+                        new Object[] {ctx.arg(0), ctx.arg(1)});
+            }
+            return null;
+        });
+        vm.scheduler.setUncaughtHandler((dying, thrown) -> {
+            Object own = threads.handlers.get(dying);
+            if (own != null) {
+                vm.router.invokeVirtual(HANDLER, "uncaughtException", HANDLER_METHOD, own, new Object[] {dying, thrown});
+                return;
+            }
+            Object group = threads.groupOf(dying);
+            if (group != null) {
+                vm.router.invokeVirtual("java/lang/ThreadGroup", "uncaughtException", HANDLER_METHOD, group, new Object[] {dying, thrown});
+            } else if (threads.defaultHandler != null) {
+                vm.router.invokeVirtual(HANDLER, "uncaughtException", HANDLER_METHOD, threads.defaultHandler, new Object[] {dying, thrown});
+            }
+        });
+    }
+
     /** {@code trace} with {@code top} frames put in front of it, outermost last. */
     private static StackTraceElement[] withTop(StackTraceElement[] trace, StackTraceElement... top) {
         StackTraceElement[] result = new StackTraceElement[top.length + trace.length];
@@ -231,6 +301,15 @@ final class ThreadStubs {
         private final Map<Thread, StackTraceElement[]> systemStacks = new IdentityHashMap<>();
         private final List<Thread> system = new ArrayList<>();
         private long nextId = FIRST_USER_ID;
+        /** The guest's default uncaught-exception handler, or null. */
+        Object defaultHandler;
+        /** Uncaught-exception handlers the guest set on single threads. */
+        final Map<Object, Object> handlers = new IdentityHashMap<>();
+
+        /** The thread group of a guest thread object, read from the never-started host object; null if it has none. */
+        Object groupOf(Object thread) {
+            return thread instanceof Thread real ? real.getThreadGroup() : null;
+        }
 
         GuestThreads(VirtualMachine vm) {
             this.vm = vm;
@@ -440,11 +519,13 @@ final class ThreadStubs {
         if (ctx.receiver instanceof Future<?> future && !(ctx.receiver instanceof dev.javabyte.env.SimFuture<?>) && !future.isDone()) {
             String what = "Future." + ctx.name;
             if (ctx.argCount() == 2) {
-                if (!ctx.vm.scheduler.awaitForNanos(future::isDone, nanos(ctx, 0), what)) {
+                if (!ctx.vm.scheduler.awaitInterruptiblyForNanos(future::isDone, nanos(ctx, 0), what)) {
                     throw new TimeoutException();
                 }
+            } else if (ctx.name.equals("join")) {
+                ctx.vm.scheduler.blockUntil(future::isDone, what); // join() cannot be interrupted
             } else {
-                ctx.vm.scheduler.blockUntil(future::isDone, what);
+                ctx.vm.scheduler.blockInterruptibly(future::isDone, what);
             }
         }
         return ctx.proceed();
@@ -517,30 +598,34 @@ final class ThreadStubs {
         stubs.on("java/util/concurrent/CountDownLatch", "await", ctx -> {
             CountDownLatch latch = (CountDownLatch) ctx.receiver;
             if (ctx.argCount() == 0) {
-                vm.scheduler.blockUntil(() -> latch.getCount() == 0, "CountDownLatch.await");
+                vm.scheduler.blockInterruptibly(() -> latch.getCount() == 0, "CountDownLatch.await");
                 return null;
             }
             // Timed form: wait in virtual time until the count reaches zero or the time is up.
-            return vm.scheduler.awaitForNanos(() -> latch.getCount() == 0, nanos(ctx, 0), "CountDownLatch.await") ? 1 : 0;
+            return vm.scheduler.awaitInterruptiblyForNanos(() -> latch.getCount() == 0, nanos(ctx, 0), "CountDownLatch.await") ? 1 : 0;
         });
         // A real lock() would park the host thread while it holds the baton.
         stubs.on("java/util/concurrent/locks/Lock", "lock", ctx -> acquire(vm, (Lock) ctx.receiver));
-        stubs.on("java/util/concurrent/locks/Lock", "lockInterruptibly", ctx -> acquire(vm, (Lock) ctx.receiver));
+        stubs.on("java/util/concurrent/locks/Lock", "lockInterruptibly", ctx -> {
+            Lock lock = (Lock) ctx.receiver;
+            vm.scheduler.blockInterruptibly(lock::tryLock, "Lock.lockInterruptibly");
+            return null;
+        });
         stubs.on("java/util/concurrent/locks/Lock", "tryLock", "(JLjava/util/concurrent/TimeUnit;)Z", ctx -> {
             Lock lock = (Lock) ctx.receiver;
-            return vm.scheduler.awaitForNanos(lock::tryLock, nanos(ctx, 0), "Lock.tryLock") ? 1 : 0;
+            return vm.scheduler.awaitInterruptiblyForNanos(lock::tryLock, nanos(ctx, 0), "Lock.tryLock") ? 1 : 0;
         });
         installConditions(vm);
         installParking(vm);
         stubs.on("java/util/concurrent/BlockingQueue", "take", ctx -> {
             BlockingQueue<?> queue = (BlockingQueue<?>) ctx.receiver;
-            vm.scheduler.blockUntil(() -> !queue.isEmpty(), "BlockingQueue.take");
+            vm.scheduler.blockInterruptibly(() -> !queue.isEmpty(), "BlockingQueue.take");
             return queue.poll();
         });
         stubs.on("java/util/concurrent/BlockingQueue", "poll", ctx -> {
             BlockingQueue<?> queue = (BlockingQueue<?>) ctx.receiver;
             if (ctx.argCount() == 2) {
-                vm.scheduler.awaitForNanos(() -> !queue.isEmpty(), nanos(ctx, 0), "BlockingQueue.poll");
+                vm.scheduler.awaitInterruptiblyForNanos(() -> !queue.isEmpty(), nanos(ctx, 0), "BlockingQueue.poll");
             }
             return queue.poll();
         });
@@ -548,19 +633,19 @@ final class ThreadStubs {
         // A full bounded queue would park the carrier for real until another thread takes.
         stubs.on("java/util/concurrent/BlockingQueue", "put", ctx -> {
             BlockingQueue<?> queue = (BlockingQueue<?>) ctx.receiver;
-            vm.scheduler.blockUntil(() -> queue.remainingCapacity() > 0, "BlockingQueue.put");
+            vm.scheduler.blockInterruptibly(() -> queue.remainingCapacity() > 0, "BlockingQueue.put");
             return ctx.proceed();
         });
         stubs.on("java/util/concurrent/BlockingQueue", "offer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z", ctx -> {
             @SuppressWarnings("unchecked")
             BlockingQueue<Object> queue = (BlockingQueue<Object>) ctx.receiver;
-            vm.scheduler.awaitForNanos(() -> queue.remainingCapacity() > 0, nanos(ctx, 1), "BlockingQueue.offer");
+            vm.scheduler.awaitInterruptiblyForNanos(() -> queue.remainingCapacity() > 0, nanos(ctx, 1), "BlockingQueue.offer");
             return queue.offer(ctx.arg(0)) ? 1 : 0;
         });
         stubs.on("java/util/concurrent/Semaphore", "acquire", ctx -> {
             Semaphore semaphore = (Semaphore) ctx.receiver;
             int permits = ctx.argCount() == 0 ? 1 : ctx.intArg(0);
-            vm.scheduler.blockUntil(() -> semaphore.tryAcquire(permits), "Semaphore.acquire");
+            vm.scheduler.blockInterruptibly(() -> semaphore.tryAcquire(permits), "Semaphore.acquire");
             return null;
         });
         // The timed tryAcquire forms would park the carrier for real while it holds the baton.
@@ -570,7 +655,7 @@ final class ThreadStubs {
                 return ctx.proceed();
             }
             int permits = ctx.argCount() == 3 ? ctx.intArg(0) : 1;
-            return vm.scheduler.awaitForNanos(() -> semaphore.tryAcquire(permits), nanos(ctx, ctx.argCount() - 2), "Semaphore.tryAcquire") ? 1 : 0;
+            return vm.scheduler.awaitInterruptiblyForNanos(() -> semaphore.tryAcquire(permits), nanos(ctx, ctx.argCount() - 2), "Semaphore.tryAcquire") ? 1 : 0;
         });
         stubs.on("java/util/concurrent/CyclicBarrier", "await", ctx -> {
             throw wouldBlockForever("CyclicBarrier.await");
@@ -661,7 +746,7 @@ final class ThreadStubs {
         }
         int before = signals.getOrDefault(condition, 0);
         long start = vm.env.clock.elapsedNanos();
-        boolean signalled = vm.scheduler.awaitForNanos(() -> signals.getOrDefault(condition, 0) != before, nanos, "Condition.await");
+        boolean signalled = vm.scheduler.awaitInterruptiblyForNanos(() -> signals.getOrDefault(condition, 0) != before, nanos, "Condition.await");
         long left = nanos - (vm.env.clock.elapsedNanos() - start);
         return signalled ? Math.max(left, 1) : Math.min(left, 0);
     }
@@ -676,7 +761,9 @@ final class ThreadStubs {
         StubRegistry stubs = vm.stubs;
         String support = "java/util/concurrent/locks/LockSupport";
         Set<Object> permits = Collections.newSetFromMap(new IdentityHashMap<>());
-        java.util.function.BooleanSupplier takePermit = () -> permits.removeIf(vm.scheduler::isCurrent);
+        // A park also ends when the thread is interrupted; the interrupt status stays set.
+        java.util.function.BooleanSupplier takePermit = () -> permits.removeIf(vm.scheduler::isCurrent)
+                || vm.scheduler.isInterrupted(vm.scheduler.currentThread(), false);
         stubs.on(support, "unpark", ctx -> {
             if (ctx.arg(0) != null) {
                 permits.add(ctx.arg(0));

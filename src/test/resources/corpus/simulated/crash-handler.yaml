@@ -1,0 +1,17 @@
+description: A default uncaught-exception handler that reports the crash and relaunches the sample runs when a worker thread dies and when the main thread dies, and an interrupt ends a thread that waits for ever.
+techniques: [uncaught-exception-handler, relaunch-on-crash, thread-interrupt]
+fixture: dev.javabyte.guest.sim.CrashHandler
+stages:
+  - name: crash
+    expect:
+      outcomes: [uncaught-exception]
+      stdout:
+        - '^crash in worker: worker broke$'
+        - '^stopper stopped$'
+        - '^crash in main: main broke$'
+      events:
+        - {category: thread, action: uncaught-handler, where: {scope: '^default$'}, min: 1, max: 1}
+        - {category: thread, action: uncaught-exception, where: {task: '^thread:worker$'}, min: 1, max: 1}
+        - {category: process, action: exec, where: {command: 'updater\.jar --after-crash worker'}, min: 1, max: 1}
+        - {category: process, action: exec, where: {command: 'updater\.jar --after-crash main'}, min: 1, max: 1}
+      maxGaps: 0

@@ -174,6 +174,48 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- `Thread.interrupt()` works, and uncaught-exception handlers run (GAPS 15 and 31). The
+  interrupt status is kept for each guest thread: `isInterrupted()` and `interrupted()`
+  report it, and a thread in `sleep`, `wait`, `join`, `BlockingQueue.take`/`put`/`poll`/`offer`,
+  `Lock.lockInterruptibly`/`tryLock`, `Future.get`, `CountDownLatch.await`,
+  `Semaphore.acquire`, a `Condition` wait or `awaitTermination` leaves it with
+  `InterruptedException`; `LockSupport.park` returns. `ExecutorService.shutdownNow` withdraws
+  the tasks that have not begun and interrupts the running ones, `Future.cancel(true)`
+  interrupts its task, and `awaitTermination` waits for the pool's tasks. Before, a worker
+  loop on `while (!Thread.currentThread().isInterrupted())` never ended and a stop signal
+  never arrived. When a guest thread dies of an exception, its own handler, else its thread
+  group's `uncaughtException` (a sample's subclass may override it), else the default handler
+  runs on that thread, as on a JVM; so does the default handler when the entry point itself
+  ends with an exception, and a task given to `execute` (not `submit`) reaches it too. A
+  crash handler that reports or relaunches is now observed. Handlers are emulator state and
+  never set on a real thread; what a handler throws is recorded as `thread.handler-threw`.
+  Also as on a JVM: `wait` and `notify` without the monitor throw
+  `IllegalMonitorStateException`, `Thread.holdsLock` answers truthfully, a second `start()`
+  throws `IllegalThreadStateException`, a thread that joins itself or the main thread waits,
+  and `get()` on a cancelled future throws `CancellationException`. `DifferentialTest`
+  (`guest/ThreadSignals`) and scenario `crash-handler`.
+- Switches with patterns compiled for Java 21 and later run (GAPS 40): type patterns, record
+  patterns, guards, `case null` and enum constants among patterns. Their call sites
+  (`SwitchBootstraps.typeSwitch` and `enumSwitch`) are linked by the emulator itself; an enum
+  constant is compared by class and name, so nothing is resolved through the analysis JVM and
+  no enum is initialised early. Before, the first such switch threw `BootstrapMethodError`
+  and the method's logic was lost, which affects everything built for Java 21, current
+  Minecraft mods included. `ModernJdkTest` compiles its fixture itself, so the test is
+  skipped on Java 17.
+- `sun.misc.Unsafe` is simulated (GAPS 38, and the Unsafe part of 59). Field offsets are
+  tokens for fields of the sample's own classes, instance and static; `get*`, `put*`,
+  `compareAndSwap*`, `getAndAdd*` and `getAndSet*` act on those fields and on arrays (base
+  offset 16 plus index scale, bounds checked; a `byte[]` can be read as wider values,
+  little-endian); `allocateMemory` and its relatives work on made-up addresses backed by the
+  emulator's own byte arrays (64 MB at most); `allocateInstance` makes an object of a sample
+  class without running a constructor; `throwException` throws; `addressSize` is 8 and
+  `pageSize` 4096. The real Unsafe is never obtained or called. An access the simulation
+  has no place for (a field of a JDK object such as the inside of a `String`, an offset that
+  is no field or element, memory nobody allocated, an instance of a JDK class) is a
+  `gap.unsupported` event answered with zero or null. Before, every call was a placeholder:
+  reads gave 0, writes did nothing and `allocateInstance` gave null. New events
+  `reflect.unsafe-field`, `reflect.unsafe-allocate`, `reflect.unsafe-throw` and
+  `reflect.unsafe-memory`. `ModernJdkTest`.
 - The sample's default charset is the simulated machine's, not the analysis computer's
   (GAPS 11). It is `file.encoding` from `environment.properties` if set, else windows-1252 on
   Windows and UTF-8 on Linux, and UTF-8 on Windows too when the advertised Java is 18 or

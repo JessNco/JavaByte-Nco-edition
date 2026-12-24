@@ -219,6 +219,17 @@ Useful single events:
   output a placeholder prints as `pkg.Type@hash`. Every constant of a missing enum is ordinal 0, so which branch of a `switch` runs
   is the emulator's choice. The class literal of a missing class is a class object with the
   right name and no members.
+- `thread.uncaught-exception`: `task`, `exception`, `message`. A guest thread died of an
+  exception. The sample's uncaught-exception handlers then ran, if it set any
+  (`thread.uncaught-handler` with `scope: default` marks where it set the default one):
+  what a crash handler does (report, relaunch) follows this event. `thread.handler-threw`
+  means the handler itself threw, which a JVM ignores.
+- `reflect.unsafe-field` (`class`, `field`), `reflect.unsafe-allocate` (`class`),
+  `reflect.unsafe-throw` (`exception`), `reflect.unsafe-memory` (`bytes`): the sample used
+  `sun.misc.Unsafe` to reach a field of its own by offset, to make an object without running
+  its constructor, to throw an exception unannounced, or to keep bytes off the heap. All of
+  it is simulated. A `gap.unsupported` that begins `Unsafe.` is an access the simulation
+  refused (a JDK object's internals, unallocated memory); it was answered with zero or null.
 - `class.absent`: `class`, `handledBy`. A class that is neither in the sample nor on the
   class path was referenced by code that catches `NoClassDefFoundError` (or `LinkageError`),
   and got that error, as on a real JVM. Usually a library testing for an optional dependency

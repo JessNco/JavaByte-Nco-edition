@@ -113,4 +113,26 @@ class DifferentialTest {
             assertTrue(expected.contains(line), "fixture self-check, missing \"" + line + "\": " + expected);
         }
     }
+
+    /**
+     * Uncaught-exception handlers (a thread's own, a thread group's, the default one, a handler
+     * that throws, executor tasks), interrupts of threads in every kind of wait, executors
+     * stopped with {@code shutdownNow} and {@code cancel(true)}, and the errors for a monitor
+     * the caller does not own and for a thread started twice.
+     */
+    @Test
+    void handlersInterruptsAndMonitorOwnershipMatchRealJvm() throws Exception {
+        List<String> expected = Fixtures.realOutput(dev.javabyte.guest.ThreadSignals.class);
+        Report report = Fixtures.run(Fixtures.config(Fixtures.jar(temp, Map.of(), dev.javabyte.guest.ThreadSignals.class)));
+        assertEquals(String.join("\n", expected), String.join("\n", Fixtures.stdout(report)), Fixtures.outcomes(report));
+        assertEquals(0, Fixtures.events(report, "thread", "stopped").size(), "no thread should have hung: " + Fixtures.outcomes(report));
+        assertEquals(List.of(), report.events().byCategory("gap"), "no emulation gaps expected");
+        // Fixture self-check: the lines that show each case really ran on the real JVM.
+        for (String line : List.of("default:w1:boom true", "own:w2:boom2 alive=true", "group:w3:boom3", "default:w4:boom4 true",
+                "default:true:executed", "sleeper:sleep interrupted false", "waiter:null true", "joiner interrupted",
+                "shutdownNow 0 stopped true", "cancel true true true", "wait IMSE", "second start refused", "done")) {
+            assertTrue(expected.contains(line), "fixture self-check, missing \"" + line + "\": " + expected);
+        }
+        assertEquals(1, Fixtures.events(report, "thread", "handler-threw").size(), "a handler that throws is recorded");
+    }
 }

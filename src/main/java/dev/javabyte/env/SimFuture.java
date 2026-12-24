@@ -20,8 +20,12 @@ public final class SimFuture<V> implements RunnableScheduledFuture<V> {
     private final long dueMillis;
     private V result;
     private Throwable failure;
+    /** Set when the task begins; {@link #done} when it has ended. */
+    private boolean started;
     private boolean done;
     private boolean cancelled;
+    /** For {@code execute}: nobody holds this future, so a failure ends the worker thread instead. */
+    boolean rethrow;
 
     SimFuture(Callable<V> task) {
         this(task, Long.MIN_VALUE);
@@ -35,27 +39,45 @@ public final class SimFuture<V> implements RunnableScheduledFuture<V> {
 
     @Override
     public void run() {
-        if (done || cancelled) {
+        if (started || cancelled) {
             return;
         }
-        done = true;
+        started = true;
         try {
             result = task.call();
         } catch (EmulationAbort abort) {
             throw abort;
         } catch (Throwable thrown) {
-            // As with a real executor, a failing task does not propagate; it is stored for get().
+            // As with a real executor, a failing submitted task does not propagate; it is
+            // stored for get(). One given to execute() ends its worker thread, whose
+            // uncaught-exception handler then sees it.
             failure = thrown;
+            if (rethrow) {
+                throw thrown instanceof dev.javabyte.vm.GuestThrow || thrown instanceof Error || thrown instanceof RuntimeException
+                        ? sneaky(thrown) : new dev.javabyte.vm.GuestThrow(thrown);
+            }
+        } finally {
+            done = true;
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> RuntimeException sneaky(Throwable thrown) throws T {
+        throw (T) thrown;
+    }
+
+    /** True once the task has begun, whether or not it has ended. */
+    boolean hasStarted() {
+        return started;
     }
 
     /** Waits for the task, as a real {@code get()} would, by letting other guest threads run. */
     private void ensureRun() {
         VirtualMachine vm = VirtualMachine.current();
-        if (vm != null && vm.scheduler.isAlive(this)) {
+        if (vm != null && !cancelled && vm.scheduler.isAlive(this)) {
             vm.scheduler.join(this);
         }
-        if (!done && !cancelled) {
+        if (!started && !cancelled) {
             // Not scheduled (an invokeAll task, or use outside a run): run it here.
             run();
         }
@@ -63,7 +85,13 @@ public final class SimFuture<V> implements RunnableScheduledFuture<V> {
 
     @Override
     public V get() throws ExecutionException {
+        if (cancelled) {
+            throw new java.util.concurrent.CancellationException();
+        }
         ensureRun();
+        if (cancelled) {
+            throw new java.util.concurrent.CancellationException();
+        }
         if (failure != null) {
             throw new ExecutionException(failure);
         }
@@ -77,8 +105,8 @@ public final class SimFuture<V> implements RunnableScheduledFuture<V> {
     @Override
     public V get(long timeout, TimeUnit unit) throws ExecutionException, TimeoutException {
         VirtualMachine vm = VirtualMachine.current();
-        if (vm != null && vm.scheduler.isAlive(this)
-                && !vm.scheduler.awaitForNanos(() -> !vm.scheduler.isAlive(this), unit.toNanos(timeout), "Future.get")) {
+        if (vm != null && !cancelled && vm.scheduler.isAlive(this)
+                && !vm.scheduler.awaitInterruptiblyForNanos(() -> !vm.scheduler.isAlive(this), unit.toNanos(timeout), "Future.get")) {
             throw new TimeoutException();
         }
         return get();
@@ -86,13 +114,14 @@ public final class SimFuture<V> implements RunnableScheduledFuture<V> {
 
     @Override
     public boolean cancel(boolean mayInterruptIfRunning) {
-        if (done) {
+        if (done || cancelled) {
             return false;
         }
         cancelled = true;
         VirtualMachine vm = VirtualMachine.current();
-        if (vm != null) {
-            vm.scheduler.cancel(this);
+        if (vm != null && !vm.scheduler.cancel(this) && started && mayInterruptIfRunning) {
+            // Already running: its worker is interrupted, as a real pool's is.
+            vm.scheduler.interrupt(this);
         }
         return true;
     }

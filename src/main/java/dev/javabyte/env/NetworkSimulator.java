@@ -201,6 +201,11 @@ public final class NetworkSimulator {
                 break;
             }
         }
+        if (rule != null) {
+            events.steering().took("network.http", rule.url);
+        } else if ("GET".equalsIgnoreCase(method)) {
+            events.steering().emptyReply(url);
+        }
         byte[] responseBody = rule == null ? new byte[0] : content(rule.body, rule.bodyBase64, rule.bodyFile);
         int status = rule == null ? 200 : rule.status;
         events.add("net", "http", "method", method, "url", url,
@@ -265,6 +270,9 @@ public final class NetworkSimulator {
                 rule = candidate;
                 break;
             }
+        }
+        if (rule != null) {
+            events.steering().took("network.sockets", rule.endpoint);
         }
         byte[] data = rule == null ? new byte[0] : content(rule.text, rule.base64, rule.file);
         events.add("net", "connect", "endpoint", endpoint, "responseSize", data.length,

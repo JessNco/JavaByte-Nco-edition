@@ -137,6 +137,8 @@ class ContractTest {
                 Map.entry("entryPoints: [{type: method, class: A}]", "entryPoints[0].method"),
                 Map.entry("hooks: [{action: return}]", "hooks[0].method"),
                 Map.entry("hooks: [{method: 'A.b', action: explode}]", "hooks[0].action"),
+                Map.entry("hooks: [{method: 'A.b', action: run-argument, argument: -1}]", "hooks[0].argument"),
+                Map.entry("hooks: [{method: 'A.b', action: skip, argument: 0}]", "hooks[0].argument"),
                 Map.entry("network: {http: [{url: a}, {body: x}]}", "network.http[1].url"),
                 Map.entry("network: {http: [{url: '(unclosed'}]}", "network.http[0].url"),
                 Map.entry("processes: [{command: '['}]", "processes[0].command"),
@@ -180,7 +182,7 @@ class ContractTest {
         JsonNode saved = ConfigLoader.json().readTree(out.resolve("report.json").toFile());
         assertEquals(saved, printed, "--json must print exactly what report.json holds");
         assertEquals(1, printed.get("schemaVersion").asInt());
-        for (String field : List.of("tool", "sample", "runs", "summary", "artifacts", "events", "config")) {
+        for (String field : List.of("tool", "sample", "runs", "summary", "blockers", "interventions", "artifacts", "events", "config")) {
             assertTrue(printed.has(field), "report is missing '" + field + "'");
         }
         for (String field : List.of("instructions", "eventCounts", "eventsDropped", "processes", "httpRequests", "connections",

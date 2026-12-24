@@ -44,6 +44,8 @@ public final class EmulationAbort extends Error {
 
     public final Reason reason;
     public final String detail;
+    /** Where the guest was, as {@code class.method:line}; set by the innermost frame it leaves. Null outside guest code. */
+    public String where;
 
     /**
      * @param detail what happened, for the report's run entry

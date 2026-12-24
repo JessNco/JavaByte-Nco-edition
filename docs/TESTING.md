@@ -58,6 +58,7 @@ and CI fails if the committed copy drifts from what the tool produces.
 | `BehaviourTest` | 7 | `defineClass` routes, lazy loading through the sample's loader, hooks, file fixtures |
 | `ContractTest` | 19 | Config loading, overrides and every validation error; each command and exit code, `disasm`, `validate` and `schema` included; report fields; that identical runs give identical reports |
 | `StreamingTest` | 9 | The `--events jsonl` stream matches the report; `--progress`; a stop sent on `--control stdin`, and the end of that input, end the run and keep the report; a stop through `RunControl`; unknown stream options are usage errors; the trace survives a killed process; a question (`network.remoteJars: ask`) is a `question` record answered with `allow N` or `deny N`, and without a stream it is printed on standard error |
+| `SteeringTest` | 12 | A run that stops says where, why and what to try, and the suggestion pasted into the next run gets past that point; `run-argument`; `interventions[]`; names from the sample cannot widen a suggested pattern |
 | `ContractSamplesTest` | 2 | Real tool output is written to `gui/crates/protocol/tests/tool-output/`, where the desktop app's Rust tests read it (see above) |
 | `report/ArtifactsTest` | 9 | Saved artifact paths use `/` on every system and names are made safe on Windows too; saved files count against `limits.maxWrittenBytes`; a crafted native library is described quickly |
 | `FuzzTest` | 5 | About 1,350 mutated inputs by default: corrupted class files, invalid instruction streams, damaged archives, and corrupted class files given to the disassembler. None may end as `internal-error`, throw, or overrun its limits |
@@ -157,6 +158,7 @@ wrong.
 | `http-body-after-connect` | A body written after `HttpURLConnection.connect()` is in the request; a connection never asked for its response is reported as never sent |
 | `remote-jar-off` | By default a `jar:http://...!/entry` link fetches nothing: the attempt is recorded once for each archive, the sample gets a refused connection and never its own file at that path |
 | `constructor-entry` | A constructor as the entry point, as for a Forge mod class; the framework object it is passed is a placeholder |
+| `event-handler-entry` | Event handlers as entry points with no event given: the event is built with its own constructor, or is a placeholder where it cannot be, so a handler that refuses null still runs; the report names what was made up |
 | `odd-strings` | A decoded string holding half a surrogate pair; the trace and report are still written and keep the value |
 | `legacy-text` | The default charset and line ending are the simulated machine's: a string obfuscator that goes through `new String(bytes)` decodes its address on Windows-1252, and a dropped batch file has CR LF; on the Linux machine UTF-8 and LF |
 | `typed-config` | A sample that reads its configuration with a `TypeToken`-style class: generic superclass, field, method and interface types of its own classes are what a JVM reports |

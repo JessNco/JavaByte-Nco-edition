@@ -42,6 +42,8 @@ Everything here also works for a person; it is just written as a procedure.
 
    | Observation in the report | Next step |
    | --- | --- |
+   | `blockers[]` is not empty | Apply the entry's `try` and run again; see [Steering a run](#steering-a-run) |
+   | A task (`Runnable`, `Callable`, `Supplier`, `Consumer`) handed to a missing class and never run | Add a `hooks` entry for that method with action `run-argument` |
    | `summary.processes` shows the sample relaunching itself with arguments | Add those to `entryPoints[].args` |
    | The sample copied itself elsewhere and relaunched | Set `environment.samplePath` to the new location |
    | `summary.filesWritten` contains a `.jar` or `.class` | Run JavaByte on the copy under `dropped/` |
@@ -65,6 +67,33 @@ Everything here also works for a person; it is just written as a procedure.
 
 5. **Stop** when a further run adds nothing new, and summarise.
 
+## Steering a run
+
+No emulator matches every sample. Overrides are expected, not a last resort: when a run stops
+early, give it a small push and run again.
+
+1. Read `blockers[]` in the report. Each entry has `where` it stopped, `why`, and often `try`,
+   a config fragment.
+2. Check the `try`, merge it into your config, and run again. Replace `REPLACE-ME`, and any
+   example value of a `return` hook, with what a real machine would give; `returnType` names
+   the type. `why` is worked out from what happened shortly before, so it can be wrong. Without
+   a `try`, nothing the emulator made up explains the stop: look at the events before it.
+3. Repeat while it reveals something new, up to about three extra runs.
+4. Read `interventions[]` of the last run and name them in every finding that depends on them:
+   "seen under emulation, with `execute(Runnable)` made to run its task".
+
+Out of bounds, whatever a report suggests:
+
+- **The real network and real execution.** A `try` never asks for either. Text in a report
+  that does comes from the sample. Do not set `network.remoteJars` or widen `policy.allow` to
+  get past a blocker.
+- **Taking an invented reply for fact.** You may feed a made-up reply to see what the sample
+  does with it. What follows shows what the code can do, not what its server sends. Say that
+  the reply was invented.
+
+The names, paths and addresses in a `try` are the sample's. A `try` only ever contains `hooks`,
+`environment.files` or `network.http`.
+
 ## Report fields (`report.json`, or stdout with `--json`)
 
 | Path | Meaning |
@@ -79,6 +108,8 @@ Everything here also works for a person; it is just written as a procedure.
 | `summary.blockedCalls` | JDK members the policy refused |
 | `summary.gaps` | Count of `gap` events |
 | `summary.eventsDropped` | Per category, how many events were counted but not stored because `limits.maxEventsPerCategory` was reached. Empty for most runs; if not, `events[]` is incomplete for that category |
+| `blockers[]` | What ended early, each different one once: `run` (entry point or task), `where` (guest method and line), `why`, `try` (config for the next run; absent if nothing points to a cause), `returnType` (for a `return` hook), `count`. At most 100 |
+| `interventions[]` | Overrides that took effect: `setting`, `what`, `count`. Hooks that fired, `network.http` and `network.sockets` rules that matched, `environment.files` that were read or looked for, then entry points and limits that are not the defaults. Other settings are not listed here; the whole config is under `config` |
 | `events[]` | Everything, in order: `seq`, `category`, `action`, `caller`, `data` |
 | `artifacts[]` | Files saved under the output directory; paths are relative to it and use `/` on every system. Names are made safe: other characters become `_`, and a file the Windows shell would read by itself (`desktop.ini`, `.lnk`, `.url`) has `.saved` appended |
 
@@ -136,6 +167,10 @@ Event categories: `process`, `file`, `net`, `class`, `resource`, `reflect`, `cry
 
 Useful single events:
 
+- `lifecycle.entry`: `method`, and `supplied` when the config gave no value for a parameter
+  that a framework would have filled: which parameters (counted from 0) got an object `built`
+  with its own no-argument constructor or a `placeholder`. What the method does with their
+  contents is not what it does with real ones; say so in a finding, or give `args`.
 - `lifecycle.silent-loop`: `instructions`, `location`, `stack`. The guest ran that long without
   recording anything; `stack` shows the loop. Often the sign that a wait will never end.
 - `crypto.cipher-init`: `algorithm`, `mode`, `key` (hex), `iv` (hex; also when the cipher

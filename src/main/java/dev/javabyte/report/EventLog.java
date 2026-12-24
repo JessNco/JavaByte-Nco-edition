@@ -27,6 +27,7 @@ public final class EventLog {
     private Supplier<String> callerSupplier = () -> null;
     private java.util.function.Consumer<Event> listener = event -> {};
     private long seq;
+    private final Steering steering = new Steering();
     /** Every event recorded, including those only counted because their category was full. */
     private long activity;
 
@@ -131,6 +132,11 @@ public final class EventLog {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** What stopped the run and which overrides took effect; beside the events, since the same code reports both. */
+    public Steering steering() {
+        return steering;
     }
 
     public List<Event> events() {

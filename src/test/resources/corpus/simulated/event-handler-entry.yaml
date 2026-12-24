@@ -1,0 +1,19 @@
+description: Event handlers run as entry points, with no value given for the event. The event's class is the sample's own, and the handler refuses null, as compiled Kotlin does. The event is built where it can be and is a placeholder where it cannot, so the handler's own code runs.
+techniques: [method-entry, phantom]
+fixture: dev.javabyte.guest.sim.EventHandlers
+stages:
+  - name: handlers
+    config:
+      entryPoints:
+        - {type: method, class: dev.javabyte.guest.sim.EventHandlers, method: onLoad}
+        - {type: method, class: dev.javabyte.guest.sim.EventHandlers, method: onJoin}
+        - {type: method, class: dev.javabyte.guest.sim.EventHandlers, method: onTick}
+        - {type: method, class: dev.javabyte.guest.sim.EventHandlers, method: onRender}
+    expect:
+      outcomes: [completed]
+      stdout: ['^loaded default$', '^joined null$', '^tick 0 0 null$', '^frame 0$']
+      events:
+        - {category: lifecycle, action: entry, where: {method: 'onLoad', supplied: '^0: built dev\.javabyte\.guest\.sim\.EventHandlers\$Loaded$'}, because: 'the report must say which arguments were made up'}
+        - {category: lifecycle, action: entry, where: {method: 'onJoin', supplied: '^0: placeholder dev\.javabyte\.guest\.sim\.EventHandlers\$Joined$'}}
+        - {category: lifecycle, action: entry, where: {method: 'onRender', supplied: '^0: placeholder .*Rendered$'}, because: 'a constructor that fails must not end the entry point'}
+        - {category: policy, action: phantom-call, where: {method: 'EventHandlers\$Joined\.server'}, because: 'what the handler asks of the event is recorded'}

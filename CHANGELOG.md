@@ -216,6 +216,14 @@ Notable changes, newest first. The report's JSON layout has its own version,
   reads gave 0, writes did nothing and `allocateInstance` gave null. New events
   `reflect.unsafe-field`, `reflect.unsafe-allocate`, `reflect.unsafe-throw` and
   `reflect.unsafe-memory`. `ModernJdkTest`.
+- An entry point of `type: method` that is given no value for a parameter whose class is the
+  sample's own gets an object, not `null`: built with the class's no-argument constructor, or
+  a placeholder if it has none or that fails. Only a class found nowhere got a placeholder
+  before, so an event handler run as an entry point ended at once when its event class was in
+  the sample ("Parameter specified as non-null is null", the check compiled Kotlin starts a
+  method with). The `lifecycle.entry` event names the objects made up this way in the new field
+  `supplied`. An entry point can no longer be given `null` for such a parameter. Scenario
+  `event-handler-entry`.
 - The sample's default charset is the simulated machine's, not the analysis computer's
   (GAPS 11). It is `file.encoding` from `environment.properties` if set, else windows-1252 on
   Windows and UTF-8 on Linux, and UTF-8 on Windows too when the advertised Java is 18 or
@@ -590,6 +598,20 @@ Notable changes, newest first. The report's JSON layout has its own version,
   are brought up to date.
 
 ### Added
+- `blockers[]` in the report: for each entry point, task or static initialiser that ended early
+  (sleep budget, silent loop, a wait that never ends, a spent limit, an uncaught exception),
+  where it was, why in a sentence, and where possible a config fragment to paste into the next
+  run. The reason is worked out from what the emulator had to make up shortly before: a task
+  handed to a placeholder, a placeholder's null or zero, a file that is not there, an empty web
+  reply.
+- `interventions[]` in the report: the overrides that took effect, with counts, so that a
+  finding can name them. The text summary shows both.
+- Hook action `run-argument`: runs the `Runnable`, `Callable`, `Supplier` or `Consumer` a
+  method was given instead of the method. For work handed to a class that is missing. The new
+  key `hooks[].argument` chooses the argument.
+- A hook can name the class a placeholder stands for, or the sample's class whose missing
+  superclass has the method, whatever class the call names.
+- "Steering a run" in `AGENTS.md`. Tests: `SteeringTest`.
 - `java.net.http.HttpClient` is simulated. `newHttpClient()` and `newBuilder()` give a client
   answered by the same `network.http` rules as `HttpURLConnection`, and each request is a
   `net.http` event with its method, URL, headers and body. Requests, body publishers and body

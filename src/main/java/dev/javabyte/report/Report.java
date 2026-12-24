@@ -153,6 +153,8 @@ public final class Report {
         summary.put("gaps", vm.events.byCategory("gap").size());
         root.put("summary", summary);
 
+        root.put("blockers", vm.events.steering().blockers());
+        root.put("interventions", vm.events.steering().interventions(config));
         root.put("artifacts", vm.artifacts.saved());
         root.put("events", vm.events.events());
         root.put("config", config);
@@ -217,6 +219,11 @@ public final class Report {
             text.append('\n');
         }
 
+        list(text, "What stopped it early", vm.events.steering().blockers(), blocker -> blocker.get("where") + ": " + blocker.get("why")
+                + (blocker.containsKey("try") ? " Try: " + json(blocker.get("try")) : ""));
+        list(text, "Overrides in effect (say so in a finding)", vm.events.steering().interventions(config),
+                used -> used.get("setting") + ": " + used.get("what") + (used.containsKey("count") ? " (" + used.get("count") + "x)" : ""));
+
         section(text, "Processes the sample tried to launch", "process", "exec", "command");
         section(text, "HTTP requests", "net", "http", "url");
         section(text, "Socket connections", "net", "connect", "endpoint");
@@ -274,6 +281,26 @@ public final class Report {
             // Sample-chosen text: kept to one line each, with nothing a terminal would act on.
             lines.add(Text.visible(shown.apply(event)));
         }
+        lines(text, title, lines);
+    }
+
+    private static void list(StringBuilder text, String title, List<Map<String, Object>> entries,
+            java.util.function.Function<Map<String, Object>, String> shown) {
+        java.util.Set<String> lines = new java.util.LinkedHashSet<>();
+        entries.forEach(entry -> lines.add(Text.visible(shown.apply(entry))));
+        lines(text, title, lines);
+    }
+
+    private static String json(Object value) {
+        try {
+            return ConfigLoader.json().writer().without(com.fasterxml.jackson.databind.SerializationFeature.INDENT_OUTPUT)
+                    .writeValueAsString(value);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void lines(StringBuilder text, String title, java.util.Set<String> lines) {
         if (lines.isEmpty()) {
             return;
         }

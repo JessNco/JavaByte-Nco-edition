@@ -70,6 +70,27 @@ class ModernJdkTest {
         assertEquals(List.of(true, true, false, true), started.stream().map(e -> e.data().get("virtual")).toList());
     }
 
+    /**
+     * Switches with type patterns, record patterns, guards, {@code case null} and enum
+     * constants among patterns print what a real JVM prints. The fixture needs a Java 21
+     * compiler, so on an older JDK the test is skipped.
+     */
+    @Test
+    void patternSwitchesMatchRealJvm() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(Runtime.version().feature() >= 21, "needs a Java 21 compiler");
+        Map<String, byte[]> entries = Fixtures.compile(temp, "/java21/PatternSwitches.java", 21);
+        List<String> expected = Fixtures.realOutput("PatternSwitches", entries);
+        assertEquals(List.of("aothernull", "SxLSlong oneI5BI50D1.5NIA3EBL2dflt"), expected.subList(0, 2), "fixture self-check");
+        assertEquals(10, expected.size(), "fixture self-check: " + expected);
+
+        Report report = Fixtures.run(Fixtures.config(Fixtures.rawJar(temp.resolve("switches.jar"), "PatternSwitches", entries)));
+
+        assertTrue(report.hasOutcome("completed"), Fixtures.outcomes(report));
+        assertEquals(String.join("\n", expected), String.join("\n", Fixtures.stdout(report)), Fixtures.outcomes(report));
+        assertEquals(List.of(), report.events().byCategory("gap"), "no emulation gaps expected");
+        assertEquals(List.of(), report.events().byCategory("policy"));
+    }
+
     @Test
     void theDefaultSocketFactoryAndTrustManagersReachTheSimulatedNetwork() throws Exception {
         Report report = runClient(clientConfig());

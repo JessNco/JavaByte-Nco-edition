@@ -171,6 +171,54 @@ final class Fixtures {
         });
     }
 
+    /**
+     * Compiles a test resource holding Java source for a newer Java than the build's, with the
+     * compiler of the JDK running the tests.
+     *
+     * @return the class files by archive entry name, in a fixed order
+     */
+    static Map<String, byte[]> compile(Path directory, String resource, int release) throws IOException {
+        Path source = directory.resolve(resource.substring(resource.lastIndexOf('/') + 1));
+        try (InputStream in = Fixtures.class.getResourceAsStream(resource)) {
+            Files.write(source, in.readAllBytes());
+        }
+        Path classes = Files.createDirectories(directory.resolve("classes"));
+        ByteArrayOutputStream messages = new ByteArrayOutputStream();
+        int status = javax.tools.ToolProvider.getSystemJavaCompiler().run(null, messages, messages,
+                "--release", String.valueOf(release), "-d", classes.toString(), source.toString());
+        if (status != 0) {
+            throw new IllegalStateException("could not compile " + resource + "\n" + messages);
+        }
+        Map<String, byte[]> entries = new java.util.TreeMap<>();
+        try (Stream<Path> files = Files.walk(classes)) {
+            for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile)::iterator) {
+                entries.put(classes.relativize(file).toString().replace('\\', '/'), Files.readAllBytes(file));
+            }
+        }
+        return entries;
+    }
+
+    /** Runs the main method of a harmless class among {@code entries} on the real JVM and returns what it printed. */
+    static List<String> realOutput(String name, Map<String, byte[]> entries) {
+        ClassLoader loader = new ClassLoader(ClassLoader.getPlatformClassLoader()) {
+            @Override
+            protected Class<?> findClass(String wanted) throws ClassNotFoundException {
+                byte[] bytes = entries.get(wanted.replace('.', '/') + ".class");
+                if (bytes == null) {
+                    throw new ClassNotFoundException(wanted);
+                }
+                return defineClass(wanted, bytes, 0, bytes.length);
+            }
+        };
+        return realOutput(() -> {
+            try {
+                loader.loadClass(name).getMethod("main", String[].class).invoke(null, (Object) new String[0]);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
     /** The first event of a kind, or a failure that shows what the run did instead. */
     static Event only(Report report, String category, String action) {
         List<Event> found = events(report, category, action);

@@ -2,6 +2,7 @@ package dev.javabyte.vm;
 
 import dev.javabyte.model.FieldRef;
 import dev.javabyte.model.GuestClass;
+import dev.javabyte.model.GuestInstance;
 import dev.javabyte.model.GuestLambda;
 import dev.javabyte.model.GuestMethod;
 import dev.javabyte.model.InstanceState;
@@ -121,6 +122,11 @@ public final class IndyLinker {
                 return linkStringConcat(indy);
             case "java/lang/runtime/ObjectMethods":
                 return linkRecordMethod(indy);
+            case "java/lang/runtime/SwitchBootstraps":
+                if (bootstrap.getName().equals("typeSwitch") || bootstrap.getName().equals("enumSwitch")) {
+                    return linkPatternSwitch(indy, bootstrap.getName().equals("enumSwitch"));
+                }
+                break;
             default:
                 break;
         }
@@ -299,6 +305,99 @@ public final class IndyLinker {
                 }
             }
         };
+    }
+
+    /** An enum constant named as a switch label: the enum's internal class name and the constant's name. */
+    private record EnumLabel(String type, String constant) {}
+
+    /**
+     * Implements {@code SwitchBootstraps.typeSwitch} and {@code enumSwitch}: the call sites of
+     * switches with type patterns, record patterns, guards or {@code case null}, compiled for
+     * Java 21 and later. The site takes the selector and the index to resume from (a guard
+     * that failed sends the switch back in with the next index) and answers the index of the
+     * first label from there on that the selector matches: -1 for null, the number of labels
+     * when none does.
+     *
+     * <p>Nothing is resolved through the host and no class is initialised: an enum constant is
+     * compared by its class and name, so a label naming a constant never runs the enum's
+     * initialiser early, and a class the sample lacks simply does not match.
+     */
+    private Linked linkPatternSwitch(InvokeDynamicInsnNode indy, boolean enumSwitch) {
+        Object[] labels = indy.bsmArgs.clone();
+        Type[] siteTypes = Type.getArgumentTypes(indy.desc);
+        String selectorType = siteTypes.length > 0 && siteTypes[0].getSort() == Type.OBJECT ? siteTypes[0].getInternalName() : null;
+        for (int i = 0; i < labels.length; i++) {
+            if (enumSwitch && labels[i] instanceof String constant) {
+                labels[i] = new EnumLabel(selectorType, constant);
+            } else if (labels[i] instanceof ConstantDynamic dynamic) {
+                labels[i] = enumLabel(dynamic);
+            }
+        }
+        return args -> {
+            Object target = args[0];
+            if (target == null) {
+                return -1;
+            }
+            int restart = ((Number) args[1]).intValue();
+            if (restart < 0 || restart > labels.length) {
+                throw vm.raise(new IndexOutOfBoundsException("Index " + restart + " out of bounds for length " + (labels.length + 1)));
+            }
+            for (int i = restart; i < labels.length; i++) {
+                if (matchesLabel(target, labels[i])) {
+                    return i;
+                }
+            }
+            return labels.length;
+        };
+    }
+
+    /**
+     * Reads the enum constant a label names. The compiler writes it as a dynamic constant
+     * that would build an {@code Enum.EnumDesc} from a {@code ClassDesc} and a name; only the
+     * two names are taken from it. Anything else is left as it is and matches nothing.
+     */
+    private static Object enumLabel(ConstantDynamic dynamic) {
+        if (dynamic.getBootstrapMethodArgumentCount() == 3
+                && dynamic.getBootstrapMethodArgument(0) instanceof Handle factory
+                && factory.getOwner().equals("java/lang/Enum$EnumDesc")
+                && dynamic.getBootstrapMethodArgument(1) instanceof ConstantDynamic classDesc
+                && classDesc.getBootstrapMethodArgumentCount() == 2
+                && classDesc.getBootstrapMethodArgument(1) instanceof String className
+                && dynamic.getBootstrapMethodArgument(2) instanceof String constant) {
+            // ClassDesc.of takes a binary name; ClassDesc.ofDescriptor a field descriptor.
+            String internal = className.startsWith("L") && className.endsWith(";")
+                    ? className.substring(1, className.length() - 1) : className.replace('.', '/');
+            return new EnumLabel(internal, constant);
+        }
+        return dynamic;
+    }
+
+    /** Whether a non-null switch selector matches one label, as the JDK's own bootstrap decides it. */
+    private boolean matchesLabel(Object target, Object label) {
+        if (label instanceof Type type) {
+            return vm.types.isInstance(target, type.getSort() == Type.ARRAY ? type.getDescriptor() : type.getInternalName());
+        }
+        if (label instanceof String text) {
+            return text.equals(target);
+        }
+        if (label instanceof Integer constant) {
+            return (target instanceof Number number && !(target instanceof GuestInstance) && number.intValue() == constant.intValue())
+                    || (target instanceof Character character && character.charValue() == constant.intValue());
+        }
+        if (label instanceof EnumLabel wanted) {
+            return wanted.type() != null && wanted.constant().equals(enumConstantName(target))
+                    && vm.types.isInstance(target, wanted.type());
+        }
+        return false;
+    }
+
+    /** The constant name of an enum value of the sample or the JDK, or null for anything else. */
+    private String enumConstantName(Object value) {
+        if (!vm.types.isInstance(value, "java/lang/Enum")) {
+            return null;
+        }
+        Object name = vm.router.invokeVirtual("java/lang/Enum", "name", "()Ljava/lang/String;", value, new Object[0]);
+        return name instanceof String text ? text : null;
     }
 
     private Object[] recordValues(Object record, Handle[] getters) {

@@ -91,6 +91,63 @@ class ModernJdkTest {
         assertEquals(List.of(), report.events().byCategory("policy"));
     }
 
+    /**
+     * {@code sun.misc.Unsafe} on the sample's own fields, arrays and off-heap memory gives what
+     * a real JVM gives, with no gap and no placeholder call. The real JVM is asked too while
+     * it still answers (from Java 26 its Unsafe refuses memory access).
+     */
+    @Test
+    void unsafeFieldArrayAndMemoryAccessMatchRealJvm() throws Exception {
+        Map<String, byte[]> entries = Fixtures.compile(temp, "/unsafe/UnsafeTricks.java", 0);
+        List<String> expected = List.of("got true sun.misc.Unsafe", "sizes 8 4096", "read 7", "write 9", "cas true false 10",
+                "add 10 15 15 1", "long 1099511627776 1099511627776 true 6 8", "ref r true s s t", "volatile 22",
+                "small true -2 300 y 3.25 4.75 true -2 y 4.75", "inherited 70 71", "static 7 M M", "allocate 0 null NoCtor",
+                "ints 4 2 30 true 10", "longs 8 60 5", "bytes 1 40 2", "objects B a true A", "chars az",
+                "throw java.io.IOException: sneaky", "memory true 11223344 68 102030405060708 1 127 k 6.5 4386",
+                "wide 807060504030201 9080706", "copy [1, 13, 12, 11, 10, 6, 7, 8, 9] b0c0d01", "reflective 123 123", "done");
+        if (Runtime.version().feature() <= 25) {
+            assertEquals(String.join("\n", expected), String.join("\n", Fixtures.realOutput("UnsafeTricks", entries)),
+                    "the fixture itself, on the real JVM");
+        }
+
+        Report report = Fixtures.run(Fixtures.config(Fixtures.rawJar(temp.resolve("unsafe.jar"), "UnsafeTricks", entries)));
+
+        assertTrue(report.hasOutcome("completed"), Fixtures.outcomes(report));
+        assertEquals(String.join("\n", expected), String.join("\n", Fixtures.stdout(report)), Fixtures.outcomes(report));
+        assertEquals(List.of(), report.events().byCategory("gap"), "no emulation gaps expected");
+        assertEquals(List.of(), report.events().byCategory("policy"));
+        assertEquals("UnsafeTricks$NoCtor", only(report, "reflect", "unsafe-allocate").get("class"));
+        assertEquals("java.io.IOException", only(report, "reflect", "unsafe-throw").get("exception"));
+        assertTrue(Fixtures.events(report, "reflect", "unsafe-field").stream()
+                .anyMatch(event -> "counter".equals(event.data().get("field"))), "fields reached through Unsafe are listed");
+    }
+
+    /**
+     * Unsafe never reaches the analysis JVM: a field of a JDK object, an offset that is no
+     * field or element, memory nobody allocated and an instance of a JDK class are each
+     * refused with a gap and answered with zero or null, and the objects are unchanged.
+     */
+    @Test
+    void unsafeAccessOutsideTheSimulationIsRefused() throws Exception {
+        Map<String, byte[]> entries = Fixtures.compile(temp, "/unsafe/UnsafeLimits.java", 0);
+        Report report = Fixtures.run(Fixtures.config(Fixtures.rawJar(temp.resolve("limits.jar"), "UnsafeLimits", entries)));
+
+        assertTrue(report.hasOutcome("completed"), Fixtures.outcomes(report));
+        assertEquals(List.of("jdk field 0 0 null", "still secret " + "secret".hashCode(), "wrong kind 0 null 0 0",
+                "out of bounds 0 0 0 0", "wild 0 0", "past the end 0 0", "freed 0", "jdk instance null null", "done 7 12"),
+                Fixtures.stdout(report), Fixtures.outcomes(report));
+        List<Object> gaps = report.events().byCategory("gap").stream().map(event -> event.data().get("detail")).toList();
+        for (String wanted : List.of(
+                "Unsafe.objectFieldOffset on a field of a JDK class (java.lang.String.hash) is not simulated",
+                "Unsafe.putInt on java.lang.String, at an offset that is no field of its own of that type, is not simulated",
+                "Unsafe.getInt on an array ([I) outside its elements is not simulated",
+                "Unsafe.putLong on memory that is not allocated is not simulated",
+                "Unsafe.allocateInstance on a JDK class (java.io.File) is not simulated",
+                "Unsafe.allocateInstance on UnsafeLimits$Listed, which extends a JDK class, is not simulated")) {
+            assertTrue(gaps.contains(wanted), wanted + " not in " + gaps);
+        }
+    }
+
     @Test
     void theDefaultSocketFactoryAndTrustManagersReachTheSimulatedNetwork() throws Exception {
         Report report = runClient(clientConfig());

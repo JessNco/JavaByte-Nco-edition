@@ -175,6 +175,8 @@ final class Fixtures {
      * Compiles a test resource holding Java source for a newer Java than the build's, with the
      * compiler of the JDK running the tests.
      *
+     * @param release the Java release to compile for, or 0 to compile against the running JDK
+     *                itself, which is the only way to name {@code sun.misc} classes
      * @return the class files by archive entry name, in a fixed order
      */
     static Map<String, byte[]> compile(Path directory, String resource, int release) throws IOException {
@@ -184,8 +186,12 @@ final class Fixtures {
         }
         Path classes = Files.createDirectories(directory.resolve("classes"));
         ByteArrayOutputStream messages = new ByteArrayOutputStream();
+        List<String> options = new java.util.ArrayList<>(List.of("-d", classes.toString(), source.toString()));
+        if (release > 0) {
+            options.addAll(0, List.of("--release", String.valueOf(release)));
+        }
         int status = javax.tools.ToolProvider.getSystemJavaCompiler().run(null, messages, messages,
-                "--release", String.valueOf(release), "-d", classes.toString(), source.toString());
+                options.toArray(String[]::new));
         if (status != 0) {
             throw new IllegalStateException("could not compile " + resource + "\n" + messages);
         }
@@ -200,7 +206,7 @@ final class Fixtures {
 
     /** Runs the main method of a harmless class among {@code entries} on the real JVM and returns what it printed. */
     static List<String> realOutput(String name, Map<String, byte[]> entries) {
-        ClassLoader loader = new ClassLoader(ClassLoader.getPlatformClassLoader()) {
+        ClassLoader loader = new ClassLoader(ClassLoader.getSystemClassLoader()) {
             @Override
             protected Class<?> findClass(String wanted) throws ClassNotFoundException {
                 byte[] bytes = entries.get(wanted.replace('.', '/') + ".class");

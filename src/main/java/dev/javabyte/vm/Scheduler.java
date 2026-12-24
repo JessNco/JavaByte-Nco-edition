@@ -128,6 +128,7 @@ public final class Scheduler {
     /** Resets the main thread's sleep budget; called at the start of each entry point. */
     public void beginEntry() {
         main.sleeps = 0;
+        vm.events.steering().newEntry();
     }
 
     /**
@@ -409,10 +410,12 @@ public final class Scheduler {
         } catch (GuestThrow thrown) {
             vm.events.add("thread", "uncaught-exception", "task", carrier.label,
                     "exception", vm.types.nameOf(thrown.value), "message", messageOf(thrown));
+            vm.reportFailed(carrier.label, thrown.value);
         } catch (EmulationAbort abort) {
             if (abort.reason.taskScoped) {
                 if (abort.reason != EmulationAbort.Reason.SHUTDOWN) {
                     vm.events.add("thread", "stopped", "task", carrier.label, "reason", abort.getMessage());
+                    vm.reportStopped(carrier.label, abort);
                 }
             } else {
                 pendingFatal = abort;
@@ -422,6 +425,7 @@ public final class Scheduler {
             // guest exceptions unwrapped; anything else is an emulator defect for main to report.
             if (vm.isGuestOrigin(raw)) {
                 vm.events.add("thread", "uncaught-exception", "task", carrier.label, "exception", raw.getClass().getName());
+                vm.reportFailed(carrier.label, raw);
             } else {
                 pendingFatal = raw;
             }

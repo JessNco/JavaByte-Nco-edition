@@ -21,10 +21,13 @@ import java.util.regex.Pattern;
 public final class Hooks {
 
     /**
-     * A compiled hook. {@code action} is one of return, skip, throw. A trace request is not a
-     * hook: it only marks matching methods, so it is kept in a list of its own.
+     * A compiled hook. {@code action} is one of return, skip, throw, run-argument. A trace
+     * request is not a hook: it only marks matching methods, so it is kept in a list of its own.
+     *
+     * @param method   the pattern as written, for the report
+     * @param argument for run-argument: which argument to run, or null for the first that can be
      */
-    public record Hook(Pattern pattern, String action, Object value) {}
+    public record Hook(String method, Pattern pattern, String action, Object value, Integer argument) {}
 
     private final List<Hook> hooks = new ArrayList<>();
     private final List<Pattern> traceCalls = new ArrayList<>();
@@ -34,24 +37,24 @@ public final class Hooks {
     /** Reads the {@code hooks} section of the config into patterns. */
     Hooks(EmulatorConfig config) {
         for (EmulatorConfig.Hook hook : config.hooks) {
-            register(hook.method, hook.action, hook.value);
+            register(hook.method, hook.action, hook.value, hook.argument);
         }
         config.trace.methods.forEach(pattern -> traceCalls.add(glob(pattern)));
         config.trace.instructions.forEach(pattern -> traceInstructions.add(glob(pattern)));
     }
 
     /**
-     * Adds a hook programmatically; used by plugins. The action is one of return, skip, throw
-     * or trace, as in the config.
+     * Adds a hook programmatically; used by plugins. The action is one of return, skip, throw,
+     * run-argument (the first argument that can be run) or trace, as in the config.
      *
      * <p>Hooks are stamped onto a class's methods once, when the class loads, so a hook added
      * here reaches only classes loaded after the call (and every JDK method). Plugins add theirs
      * in {@link dev.javabyte.plugin.EmulatorPlugin#install}, before the sample is loaded.
      *
-     * @throws IllegalArgumentException if the action is not one of the four above
+     * @throws IllegalArgumentException if the action is not one of those above
      */
     public void add(String methodGlob, String action, Object value) {
-        register(methodGlob, action, value);
+        register(methodGlob, action, value, null);
         hostCache.clear();
     }
 
@@ -61,12 +64,13 @@ public final class Hooks {
      * hook action the router does not recognise skips the method and changes the behaviour
      * under analysis.
      */
-    private void register(String methodGlob, String action, Object value) {
+    private void register(String methodGlob, String action, Object value, Integer argument) {
         switch (action == null ? "" : action) {
             case "trace" -> traceCalls.add(glob(methodGlob));
-            case "return", "skip", "throw" -> hooks.add(new Hook(glob(methodGlob), action, value));
+            case "return", "skip", "throw", "run-argument" ->
+                    hooks.add(new Hook(methodGlob, glob(methodGlob), action, value, argument));
             default -> throw new IllegalArgumentException("Unknown hook action '" + action + "' for " + methodGlob
-                    + ": use return, skip, throw or trace");
+                    + ": use return, skip, throw, run-argument or trace");
         }
     }
 

@@ -247,6 +247,7 @@ public final class GuestEnvironment {
                 byte[] data = fixture.hostFile != null ? Files.readAllBytes(Path.of(fixture.hostFile))
                         : NetworkSimulator.content(fixture.text, fixture.base64, null);
                 files.addFile(fixture.path, data);
+                files.markFromConfig(fixture.path);
             } catch (IOException e) {
                 throw new UncheckedIOException("Cannot read fixture for " + fixture.path, e);
             }

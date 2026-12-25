@@ -99,7 +99,7 @@ The names, paths and addresses in a `try` are the sample's. A `try` only ever co
 | Path | Meaning |
 | --- | --- |
 | `schemaVersion` | Version of this layout; it changes only if a field is removed, renamed or redefined |
-| `runs[]` | One entry per entry point and per batch of queued tasks: `entry`, `outcome`, `detail`, `instructions` |
+| `runs[]` | One entry per entry point and per batch of queued tasks: `entry`, `outcome`, `detail`, `instructions`. For `uncaught-exception`, `detail` is the exception and its causes, each with its own top frames; the last one is where to look |
 | `summary.processes` | Command lines the sample tried to launch |
 | `summary.httpRequests`, `summary.connections`, `summary.dnsLookups` | Network indicators |
 | `summary.filesWritten` | Virtual paths written; bytes are under `dropped/` |

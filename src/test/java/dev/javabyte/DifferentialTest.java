@@ -135,4 +135,50 @@ class DifferentialTest {
         }
         assertEquals(1, Fixtures.events(report, "thread", "handler-threw").size(), "a handler that throws is recorded");
     }
+
+    /**
+     * Classes whose static initialisers fail: every later use, uses of a subclass included, gets
+     * {@code NoClassDefFoundError}, whose cause names the first failure and where it happened.
+     */
+    @Test
+    void failedInitialisersMatchRealJvm() throws Exception {
+        List<String> expected = Fixtures.realOutput(dev.javabyte.guest.FailedInitialisers.class);
+        dev.javabyte.config.EmulatorConfig config = Fixtures.config(Fixtures.jar(temp, Map.of(), dev.javabyte.guest.FailedInitialisers.class));
+        // The cause exists since Java 17, the oldest version the tests run on.
+        config.environment.properties.putAll(Map.of("java.version", "17.0.9", "java.specification.version", "17"));
+        Report report = Fixtures.run(config);
+        assertEquals(String.join("\n", expected), String.join("\n", Fixtures.stdout(report)), Fixtures.outcomes(report));
+        assertEquals(List.of(), report.events().byCategory("gap"), "no emulation gaps expected");
+        assertTrue(expected.contains("one cause for all uses: true"), "fixture self-check: " + expected);
+        assertTrue(expected.stream().noneMatch(line -> line.endsWith(" worked")), "fixture self-check: " + expected);
+    }
+
+    /** On the Java 8 profile the sample sees no cause, as on a real Java 8, but the report still says what failed and where. */
+    @Test
+    void reportSaysWhereAFailedInitialiserFailed() throws Exception {
+        dev.javabyte.config.EmulatorConfig config = Fixtures.config(Fixtures.jar(temp, Map.of(), dev.javabyte.guest.FailedInitialisers.class));
+        String module = "dev.javabyte.guest.FailedInitialisers$Module";
+        for (int i = 0; i < 2; i++) {
+            dev.javabyte.config.EmulatorConfig.EntryPoint entry = new dev.javabyte.config.EmulatorConfig.EntryPoint();
+            entry.type = "method";
+            entry.className = module;
+            entry.method = "key";
+            config.entryPoints.add(entry);
+        }
+        List<String> details = Fixtures.run(config).runs().stream().map(Report.Run::detail).filter(java.util.Objects::nonNull).toList();
+        String keys = "dev.javabyte.guest.FailedInitialisers$Keys";
+        assertEquals(2, details.size(), details.toString());
+        for (String detail : details) {
+            List<String> lines = detail.lines().map(line -> line.strip().replaceAll("FailedInitialisers.java:\\d+", "line")).toList();
+            int wrapped = lines.indexOf("caused by java.lang.IllegalStateException: java.lang.IllegalStateException");
+            assertTrue(wrapped > 0, detail);
+            assertEquals(List.of("at " + keys + ".<clinit>(line)", "caused by java.lang.IllegalStateException: null",
+                    "at " + keys + ".build(line)", "at " + keys + ".<clinit>(line)"), lines.subList(wrapped + 1, lines.size()), detail);
+        }
+        assertTrue(details.get(0).startsWith("java.lang.ExceptionInInitializerError: null"), details.get(0));
+        assertTrue(details.get(1).startsWith("java.lang.NoClassDefFoundError: Could not initialize class " + module), details.get(1));
+
+        List<String> java8 = Fixtures.stdout(Fixtures.run(Fixtures.config(Path.of(config.sample))));
+        assertTrue(java8.stream().noneMatch(line -> line.contains("[in thread")), "Java 8 gives no cause: " + java8);
+    }
 }

@@ -63,7 +63,8 @@ final class ReflectionStubs {
             "getSigners", "getTypeParameters", "asSubclass", "descriptorString", "getNestHost", "getClasses",
             "getDeclaredClasses", "getMethod", "getDeclaredMethod", "getMethods", "getDeclaredMethods", "getField",
             "getDeclaredField", "getFields", "getDeclaredFields", "getConstructor", "getDeclaredConstructor",
-            "getConstructors", "getDeclaredConstructors", "getRecordComponents", "getEnclosingMethod");
+            "getConstructors", "getDeclaredConstructors", "getRecordComponents", "getEnclosingMethod",
+            "getEnclosingConstructor", "isSealed");
 
     /** The {@code AccessibleObject} methods that ask for, or about, access to a member. */
     private static final Set<String> ACCESS_CALLS = Set.of("setAccessible", "trySetAccessible", "isAccessible", "canAccess");
@@ -104,6 +105,44 @@ final class ReflectionStubs {
         CLASS_NEW_INSTANCE_FRAMES = List.copyOf(frames);
     }
 
+    /**
+     * {@code ClassValue}: a value kept per class, computed by the sample's subclass on first
+     * use. Kotlin's reflection caches everything it knows about a class in one.
+     *
+     * <p>A value computed while another call stored one is dropped for the stored one, as the
+     * JDK does; an exception from {@code computeValue} passes through and nothing is stored.
+     */
+    private static void installClassValue(VirtualMachine vm) {
+        String owner = "java/lang/ClassValue";
+        // Both levels by identity: neither equals nor hashCode of the sample's may run here.
+        Map<Object, Map<Object, Object>> values = new java.util.IdentityHashMap<>();
+        vm.stubs.on(owner, "get", ctx -> {
+            Object type = ctx.arg(0);
+            if (type == null) {
+                throw ctx.raise(new NullPointerException());
+            }
+            Map<Object, Object> stored = values.computeIfAbsent(ctx.receiver, key -> new java.util.IdentityHashMap<>());
+            if (!stored.containsKey(type)) {
+                Object computed = vm.router.invokeVirtual(owner, "computeValue", "(Ljava/lang/Class;)Ljava/lang/Object;",
+                        ctx.receiver, new Object[] {type});
+                if (!stored.containsKey(type)) {
+                    stored.put(type, computed);
+                }
+            }
+            return stored.get(type);
+        });
+        vm.stubs.on(owner, "remove", ctx -> {
+            if (ctx.arg(0) == null) {
+                throw ctx.raise(new NullPointerException());
+            }
+            Map<Object, Object> stored = values.get(ctx.receiver);
+            if (stored != null) {
+                stored.remove(ctx.arg(0));
+            }
+            return null;
+        });
+    }
+
     /** Installs the reflection stubs, with one {@code Package} object per guest package for the run. */
     static void install(VirtualMachine vm) {
         StubRegistry stubs = vm.stubs;
@@ -113,6 +152,7 @@ final class ReflectionStubs {
         stubs.onClass("java/lang/reflect/Method", ctx -> methodOperation(vm, ctx, generics));
         stubs.onClass("java/lang/reflect/Field", ctx -> fieldOperation(vm, ctx, generics));
         stubs.onClass("java/lang/reflect/Constructor", ctx -> constructorOperation(vm, ctx, generics));
+        installClassValue(vm);
         // A type variable of the sample's is declared by a class or method of the sample's,
         // which the variable itself cannot return: neither is a real GenericDeclaration.
         stubs.on("java/lang/reflect/TypeVariable", "getGenericDeclaration", ctx ->
@@ -286,6 +326,46 @@ final class ReflectionStubs {
     }
 
     /**
+     * A class's name as source code writes it, with dots between nested classes, or null for a
+     * local or anonymous class and anything inside one, which source code cannot name.
+     */
+    private static String canonicalName(VirtualMachine vm, GuestClass cls) {
+        StringBuilder nestedNames = new StringBuilder();
+        GuestClass current = cls;
+        // Each step goes outwards; the limit is for a class file whose attribute goes in circles.
+        for (int depth = 0; depth < 256; depth++) {
+            org.objectweb.asm.tree.InnerClassNode nested = nestingOf(current);
+            if (nested == null) {
+                return current.dottedName() + nestedNames;
+            }
+            if (nested.outerName == null || nested.innerName == null) {
+                return null;
+            }
+            nestedNames.insert(0, '.' + nested.innerName);
+            GuestClass outer = vm.classes.find(nested.outerName);
+            if (outer == null) {
+                return nested.outerName.replace('/', '.') + nestedNames;
+            }
+            current = outer;
+        }
+        return null;
+    }
+
+    /**
+     * The method or constructor whose body declares a local or anonymous class, or null for
+     * any other class, one declared in an initialiser, or the other kind of member.
+     */
+    private static Object enclosingMember(VirtualMachine vm, GuestClass cls, boolean constructor) {
+        if (cls.node.outerClass == null || cls.node.outerMethod == null
+                || cls.node.outerMethod.equals("<clinit>") || cls.node.outerMethod.equals("<init>") != constructor) {
+            return null;
+        }
+        GuestClass outer = vm.classes.find(cls.node.outerClass);
+        GuestMethod method = outer == null ? null : outer.declared(cls.node.outerMethod, cls.node.outerMethodDesc);
+        return method == null ? null : constructor ? new ConstructorMirror(method) : new MethodMirror(method);
+    }
+
+    /**
      * Answers a {@code java.lang.Class} method on the mirror of an interpreted class.
      *
      * @param packages the run's {@code Package} objects for guest packages, by package name;
@@ -295,8 +375,10 @@ final class ReflectionStubs {
     private static Object guestClassOperation(VirtualMachine vm, GuestClass cls, CallContext ctx,
             Map<String, SimPackage> packages, SimGenericTypes generics) throws Exception {
         switch (ctx.name) {
-            case "getName", "getTypeName", "getCanonicalName":
+            case "getName", "getTypeName":
                 return cls.dottedName();
+            case "getCanonicalName":
+                return canonicalName(vm, cls);
             case "getSimpleName":
                 return cls.simpleName();
             case "getPackageName", "getPackage": {
@@ -365,6 +447,8 @@ final class ReflectionStubs {
                 return (cls.node.access & Opcodes.ACC_SYNTHETIC) != 0 ? 1 : 0;
             case "isArray", "isPrimitive", "isRecord", "isHidden", "desiredAssertionStatus":
                 return 0;
+            case "isSealed":
+                return cls.node.permittedSubclasses != null && !cls.node.permittedSubclasses.isEmpty() ? 1 : 0;
             case "isAnnotationPresent":
                 return dev.javabyte.vm.Annotations.present(cls, ctx.arg(0)) ? 1 : 0;
             case "getAnnotation", "getDeclaredAnnotation":
@@ -425,7 +509,9 @@ final class ReflectionStubs {
                 return cls.toString();
             case "getAnnotations", "getDeclaredAnnotations":
                 return dev.javabyte.vm.Annotations.all(vm, cls, ctx.name.equals("getDeclaredAnnotations"));
-            case "getComponentType", "componentType", "getSigners", "getEnclosingMethod":
+            case "getEnclosingMethod", "getEnclosingConstructor":
+                return enclosingMember(vm, cls, ctx.name.equals("getEnclosingConstructor"));
+            case "getComponentType", "componentType", "getSigners":
                 return null;
             default:
                 return vm.router.gap("Class." + ctx.name + ctx.desc + " on interpreted class", ctx.desc);
@@ -612,6 +698,12 @@ final class ReflectionStubs {
                     }
                     if (target == null) {
                         throw vm.raise(new NullPointerException("Cannot invoke " + method.id + " on null"));
+                    }
+                    if (target instanceof dev.javabyte.model.GuestAnnotation || target instanceof dev.javabyte.model.GuestLambda
+                            || target instanceof dev.javabyte.model.GuestProxy) {
+                        // These have no class of the sample's behind them: the method is the
+                        // abstract one of their interface, which the router answers.
+                        return vm.router.invokeVirtual(method.owner.name, method.name, method.desc, target, args);
                     }
                     // Method.invoke dispatches virtually, like an ordinary call would.
                     InstanceState state = vm.stateOf(target);

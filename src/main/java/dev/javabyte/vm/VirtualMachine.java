@@ -599,6 +599,9 @@ public final class VirtualMachine {
 
     // ------------------------------------------------------------------ classes and objects
 
+    /** How a JVM's message begins when a class is used after its initialiser failed; the class name follows. */
+    private static final String INITIALISER_FAILED = "Could not initialize class ";
+
     /** Runs static initialisation for a class if it has not run yet (JVMS 5.5). */
     public void ensureInitialised(GuestClass cls) {
         if (cls.initState == GuestClass.InitState.IN_PROGRESS && cls.initialisingThread != scheduler.currentThread()) {
@@ -613,28 +616,78 @@ public final class VirtualMachine {
                 // lets proceed with the class as it currently stands.
                 return;
             case FAILED:
-                throw raise(new NoClassDefFoundError("Could not initialize class " + cls.dottedName()));
+                throw raise(initialisedBefore(cls));
             default:
                 break;
         }
         cls.initialisingThread = scheduler.currentThread();
         cls.initState = GuestClass.InitState.IN_PROGRESS;
-        if (!cls.isInterface() && cls.superClass() != null) {
-            ensureInitialised(cls.superClass());
-        }
-        GuestMethod initialiser = cls.declared("<clinit>", "()V");
-        if (initialiser != null) {
-            try {
-                router.callGuest(initialiser, null, new Object[0]);
-            } catch (GuestThrow thrown) {
-                cls.initState = GuestClass.InitState.FAILED;
-                if (thrown.value instanceof Error) {
-                    throw thrown;
-                }
-                throw raise(new ExceptionInInitializerError(thrown.asThrowable()));
+        try {
+            if (!cls.isInterface() && cls.superClass() != null) {
+                // A superclass that fails makes this class fail too, with the same exception.
+                ensureInitialised(cls.superClass());
             }
+            GuestMethod initialiser = cls.declared("<clinit>", "()V");
+            if (initialiser != null) {
+                router.callGuest(initialiser, null, new Object[0]);
+            }
+        } catch (GuestThrow thrown) {
+            cls.initState = GuestClass.InitState.FAILED;
+            cls.initFailure = thrown.asThrowable();
+            cls.initFailureCause = failureCause(cls.initFailure);
+            if (thrown.value instanceof Error) {
+                throw thrown;
+            }
+            throw raise(new ExceptionInInitializerError(cls.initFailure));
         }
         cls.initState = GuestClass.InitState.INITIALISED;
+    }
+
+    /** The error for a class whose initialiser failed earlier. Java 17 and later say why in its cause. */
+    private NoClassDefFoundError initialisedBefore(GuestClass cls) {
+        NoClassDefFoundError error = new NoClassDefFoundError(INITIALISER_FAILED + cls.dottedName());
+        if (guestJavaVersion() >= 17) {
+            error.initCause(cls.initFailureCause);
+        }
+        return error;
+    }
+
+    /** The exception a JVM keeps for a failed class: the original's name, message and trace, but not the original. */
+    private Throwable failureCause(Throwable failure) {
+        InstanceState state = stateOf(failure);
+        // A message method of the sample's is not run for this: the JVM reads the message field.
+        String message = state != null && state.type.findVirtual("getMessage", "()Ljava/lang/String;") != null
+                ? null : failure.getMessage();
+        String thread = scheduler.currentThread() instanceof Thread current ? current.getName() : "main";
+        Throwable cause = new ExceptionInInitializerError("Exception " + types.nameOf(failure)
+                + (message == null ? "" : ": " + message) + " [in thread \"" + thread + "\"]");
+        cause.setStackTrace(failure.getStackTrace());
+        return cause;
+    }
+
+    /**
+     * What made a class unusable, for an error that only says it "could not be initialised".
+     * For the report: the sample sees no more than its Java version would show it.
+     *
+     * @return the exception the class's initialiser first failed with, or null if {@code error} is not such an error
+     */
+    public Throwable initialisationFailure(Throwable error) {
+        if (!(error instanceof NoClassDefFoundError) || error instanceof GuestInstance
+                || error.getMessage() == null || !error.getMessage().startsWith(INITIALISER_FAILED)) {
+            return null;
+        }
+        GuestClass cls = classes.find(error.getMessage().substring(INITIALISER_FAILED.length()).replace('.', '/'));
+        return cls == null ? null : cls.initFailure;
+    }
+
+    /** The Java version the sample is told it runs on: 8 for "1.8", 17 for "17". */
+    private int guestJavaVersion() {
+        String version = env.properties.getProperty("java.specification.version", "1.8");
+        try {
+            return Integer.parseInt(version.startsWith("1.") ? version.substring(2) : version);
+        } catch (NumberFormatException e) {
+            return 8;
+        }
     }
 
     /**

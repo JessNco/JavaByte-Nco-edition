@@ -62,6 +62,7 @@ java/lang/Thread#<init>,getName,setName,isDaemon,setDaemon,getPriority,setPriori
 java/lang/Thread#getThreadGroup,getUncaughtExceptionHandler,setUncaughtExceptionHandler,toString,hashCode,equals
 java/lang/Thread$UncaughtExceptionHandler
 java/lang/ThreadGroup#<init>,getName
+java/lang/ClassValue#<init>
 # Loading methods are stubs whatever the receiver. A JDK method that takes a loader is blocked by
 # the router, because it would ask the loader for classes from inside host code. new
 # URLClassLoader(...) is a stub that returns a loader which only remembers its URLs. <init> stays

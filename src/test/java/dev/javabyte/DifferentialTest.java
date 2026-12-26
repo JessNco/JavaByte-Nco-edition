@@ -153,6 +153,20 @@ class DifferentialTest {
         assertTrue(expected.stream().noneMatch(line -> line.endsWith(" worked")), "fixture self-check: " + expected);
     }
 
+    /**
+     * What Kotlin's reflection needs to read the annotations of a sample's class: values kept
+     * per class ({@code ClassValue}), canonical names and enclosing members, sealed classes,
+     * and calls through {@code Method.invoke} on an annotation, a lambda and a proxy.
+     */
+    @Test
+    void classCachesAndReflectiveCallsMatchRealJvm() throws Exception {
+        List<String> expected = Fixtures.realOutput(dev.javabyte.guest.ClassCaches.class);
+        Report report = Fixtures.run(Fixtures.config(Fixtures.jar(temp, Map.of(), dev.javabyte.guest.ClassCaches.class)));
+        assertEquals(String.join("\n", expected), String.join("\n", Fixtures.stdout(report)), Fixtures.outcomes(report));
+        assertEquals(List.of(), report.events().byCategory("gap"), "no emulation gaps expected");
+        assertEquals("supplied", expected.get(expected.size() - 1), "fixture self-check");
+    }
+
     /** On the Java 8 profile the sample sees no cause, as on a real Java 8, but the report still says what failed and where. */
     @Test
     void reportSaysWhereAFailedInitialiserFailed() throws Exception {

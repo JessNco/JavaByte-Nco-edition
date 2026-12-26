@@ -230,6 +230,11 @@
     "section" : "core language types",
     "note" : "System, Runtime, Class, ClassLoader and Thread mix harmless and dangerous members, so they are never allowed wholesale. Only members listed here run for real; the rest are stubs."
   }, {
+    "rule" : "java/lang/ClassValue#<init>",
+    "allow" : true,
+    "section" : "core language types",
+    "note" : "System, Runtime, Class, ClassLoader and Thread mix harmless and dangerous members, so they are never allowed wholesale. Only members listed here run for real; the rest are stubs."
+  }, {
     "rule" : "java/lang/ClassLoader#<init>",
     "allow" : true,
     "section" : "core language types",

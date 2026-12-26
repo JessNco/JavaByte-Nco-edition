@@ -174,6 +174,12 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- Kotlin's reflection library reads the annotations of the sample's classes, as Kotlin mods do
+  for each module they register, when `kotlin-reflect` is on the class path. For it,
+  `ClassValue` is simulated (a sample's subclass of it ended in a `NullPointerException`),
+  `Method.invoke` works on an annotation, a lambda and a proxy of the sample's own interfaces
+  (it threw `AbstractMethodError`), and `Class` answers `getEnclosingMethod`,
+  `getEnclosingConstructor`, `isSealed` and the canonical name of a nested class.
 - The report shows where the cause of an uncaught exception was thrown. `runs[].detail` gave
   frames for the outermost exception only, so a run stopped by a failed static initialiser
   named the initialiser but not the code that failed. Each cause now has its own frames, and

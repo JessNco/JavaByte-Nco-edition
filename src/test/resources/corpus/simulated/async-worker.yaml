@@ -1,0 +1,21 @@
+description: 'A CompletableFuture task runs on a daemon worker thread named as the common pool names its own, beside the caller; a timeout on a future that gets no answer leads to the fallback.'
+techniques: [async-task, future-timeout, backup-fallback]
+fixture: dev.javabyte.guest.AsyncTiming
+stages:
+  - name: run
+    config:
+      entryPoints: [{args: [identity]}]
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^caller continues, done=false now=not yet$'
+        - '^consumed cmd1$'
+        - '^anyOf=fast$'
+        - '^orTimeout -> TimeoutException$'
+        - '^completeOnTimeout=backup$'
+        - '^fallback=backup after TimeoutException$'
+        - '^delayed >=300:true <5000:true$'
+        - '^worker daemon=true pool=true$'
+      absent:
+        - {category: thread, action: stopped}
+      maxGaps: 0

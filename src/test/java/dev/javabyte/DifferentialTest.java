@@ -70,6 +70,20 @@ class DifferentialTest {
         assertEquals("B ovB", expected.get(1), "fixture self-check");
     }
 
+    /**
+     * An asynchronous task runs beside its caller, not in its place, so one that waits for
+     * what the caller does next gets it; and a future's timeout fires when its time is up.
+     */
+    @Test
+    void asyncTasksAndFutureTimeoutsMatchRealJvm() throws Exception {
+        List<String> expected = Fixtures.realOutput(dev.javabyte.guest.AsyncTiming.class);
+        Report report = Fixtures.run(Fixtures.config(Fixtures.jar(temp, Map.of(), dev.javabyte.guest.AsyncTiming.class)));
+        assertEquals(String.join("\n", expected), String.join("\n", Fixtures.stdout(report)), Fixtures.outcomes(report));
+        assertEquals(List.of(), report.events().byCategory("gap"), "no emulation gaps expected");
+        assertEquals("consumed cmd1", expected.get(1), "fixture self-check");
+        assertEquals(0, Fixtures.events(report, "thread", "stopped").size(), "no thread should have hung: " + Fixtures.outcomes(report));
+    }
+
     /** Reflection, method handles, dynamic proxies and executors: the tools obfuscators hide calls behind. */
     @Test
     void reflectionHandlesProxiesAndExecutorsMatchRealJvm() throws Exception {

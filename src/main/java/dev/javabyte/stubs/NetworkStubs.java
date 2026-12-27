@@ -134,6 +134,14 @@ final class NetworkStubs {
             stubs.on("java/net/HttpURLConnection", name, ctx -> null);
             stubs.on("javax/net/ssl/HttpsURLConnection", name, ctx -> null);
         }
+        // Whether connections follow redirects is a setting of the run, read when one is opened.
+        for (String owner : List.of("java/net/HttpURLConnection", "javax/net/ssl/HttpsURLConnection")) {
+            stubs.on(owner, "setFollowRedirects", ctx -> {
+                vm.env.network.followRedirects = ctx.boolArg(0);
+                return null;
+            });
+            stubs.on(owner, "getFollowRedirects", ctx -> vm.env.network.followRedirects ? 1 : 0);
+        }
         stubs.on("java/net/Authenticator", "setDefault", ctx -> null);
         stubs.on("java/net/CookieHandler", "setDefault", ctx -> null);
     }

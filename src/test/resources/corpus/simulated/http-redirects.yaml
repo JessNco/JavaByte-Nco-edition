@@ -1,0 +1,39 @@
+description: 'A redirect is followed to the server that holds the payload, each hop a request of its own in the report; each client follows what a real one follows.'
+techniques: [http-redirect, link-shortener, stage-download]
+fixture: dev.javabyte.guest.sim.Redirects
+stages:
+  - name: run
+    config:
+      network:
+        http:
+          - {url: '^http://short\.redirect\.test/go$', status: 302, headers: {Location: 'http://cdn.redirect.test/stage.bin'}}
+          - {url: '^http://cdn\.redirect\.test/stage\.bin$', body: 'PK-stage'}
+          - {url: '/a/relative$', status: 301, headers: {Location: '../b/target'}}
+          - {url: '^http://short\.redirect\.test/b/target$', body: 'relative body'}
+          - {url: '/report$', status: 302, headers: {Location: 'http://cdn.redirect.test/thanks'}}
+          - {url: '/thanks$', body: 'thanks'}
+          - {url: '/permanent$', status: 308, headers: {Location: 'http://cdn.redirect.test/moved'}}
+          - {url: '/moved$', body: 'moved body'}
+          - {url: '/loop$', status: 302, headers: {Location: '/loop'}}
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^followed 200 PK-stage http://cdn\.redirect\.test/stage\.bin$'
+        - '^relative relative body http://short\.redirect\.test/b/target$'
+        - '^post 200 GET thanks$'
+        - '^not followed 302 http://cdn\.redirect\.test/stage\.bin http://short\.redirect\.test/go$'
+        - '^308 308$'
+        - '^default off false false 302$'
+        - '^loop ends 302$'
+        - '^client 200 PK-stage http://cdn\.redirect\.test/stage\.bin via 302$'
+        - '^client 308 200 POST moved body$'
+        - '^client default 302 http://short\.redirect\.test/go$'
+      events:
+        - {category: net, action: http, where: {url: '^http://cdn\.redirect\.test/stage\.bin$', responseStatus: '^200$'}, min: 2, max: 2, because: the address the redirect leads to is the indicator an analyst needs}
+        - {category: net, action: http, where: {method: POST, url: '/report$', requestBodyPreview: '^id=7$', requestHeaders: 'Bearer t0ken'}}
+        - {category: net, action: http, where: {method: GET, url: '/thanks$'}, because: a redirected POST becomes a GET without its body}
+        - {category: net, action: http, where: {method: POST, url: '/moved$', requestBodyPreview: '^id=8$'}, because: a 308 keeps the method and the body}
+        - {category: net, action: http, where: {url: '/loop$'}, min: 21, max: 21, because: a redirect loop ends after the 20 hops a real connection allows}
+      absent:
+        - {category: net, action: http, where: {url: '/thanks$', requestHeaders: 'Bearer'}, because: credentials are not passed on to another server}
+      maxGaps: 0

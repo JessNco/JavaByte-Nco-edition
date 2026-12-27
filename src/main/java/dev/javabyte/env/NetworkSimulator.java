@@ -40,6 +40,12 @@ public final class NetworkSimulator {
     /** End-of-run reports for HTTP connections that were opened and never used. */
     private final java.util.List<Runnable> unfinished = new java.util.ArrayList<>();
     private int payloadCounter;
+    /**
+     * This run's value of {@code HttpURLConnection.setFollowRedirects}: whether a connection
+     * the sample opens follows redirects unless told otherwise. Kept here and never in the
+     * analysis JVM's own static, which every run in the process would share.
+     */
+    public boolean followRedirects = true;
 
     /** An IPv4 address in dotted-quad form: four decimal parts, each 0 to 255, no leading signs. */
     private static final Pattern IPV4 = Pattern.compile("(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(\\.(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3}");

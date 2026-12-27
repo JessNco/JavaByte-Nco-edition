@@ -1,0 +1,25 @@
+description: 'Plaintext that a cipher writes into the caller''s array, into a buffer or through an output stream is recorded like plaintext it returns, and so is a wrapped session key.'
+techniques: [config-decryption, cipher-output-stream, key-wrapping]
+fixture: dev.javabyte.guest.sim.BufferCrypto
+stages:
+  - name: run
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^A PLAIN-A config in one call$'
+        - '^B PLAIN-B config decrypted in two parts, long enough for two blocks$'
+        - '^C >PLAIN-C config through buffers$'
+        - '^D PLAIN-D payload through a cipher output stream$'
+        - '^M MMMMMMMMMMMMMMMM$'
+      events:
+        - {category: crypto, action: cipher-output, where: {preview: '^PLAIN-A config in one call$'}, because: 'doFinal(in, off, len, out, off) fills the caller''s array'}
+        - {category: crypto, action: cipher-output, where: {preview: '^PLAIN-B config decrypted', partial: 'true'}, because: 'update(in, off, len, out) fills the caller''s array'}
+        - {category: crypto, action: cipher-output, where: {preview: '^s$', size: '^1$'}, because: 'doFinal(out, off) gives the rest, here the last letter'}
+        - {category: crypto, action: cipher-output, where: {preview: '^PLAIN-C config through buffers$'}, because: the output starts where the buffer stood before the call}
+        - {category: crypto, action: cipher-output, where: {preview: '^PLAIN-D payload through a cipher output stream$', stream: 'true'}}
+        - {category: crypto, action: cipher-output, where: {input: '^PLAIN-E stolen data on its way out$', stream: 'true', size: '^48$'}, because: what is encrypted through a stream is shown as plaintext too}
+        - {category: crypto, action: cipher-init, where: {mode: '^wrap$'}}
+        - {category: crypto, action: cipher-init, where: {mode: '^unwrap$'}}
+        - {category: crypto, action: key-wrap, where: {key: '^4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d$', keyAlgorithm: '^AES$', size: '^128$'}}
+        - {category: crypto, action: key-unwrap, where: {key: '^4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d$', algorithm: '^RSA/ECB/PKCS1Padding$'}}
+      maxGaps: 0

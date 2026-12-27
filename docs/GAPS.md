@@ -28,13 +28,11 @@ let a sample reach the real machine: several suggestions below allow a JDK membe
 needs the test at the top of `javabyte policy` applied to it.
 
 Entries keep the number they were given, so a number missing from the list is a gap that has
-been fixed: 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15, 31, 38, 40 and 44 so far.
+been fixed: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 23, 24, 31, 38, 40, 44 and 48 so far.
 
 ## Summary
 | # | Gap | How common | Size |
 | --- | --- | --- | --- |
-| 7 | JDK-internal randomness is not seeded: KeyGenerator, KeyPairGenerator, generated IVs and RSA padding differ between runs | Common in malware | small |
-| 13 | MethodHandles.Lookup.findStatic/findVirtual pick the wrong overload when parameter types are sample classes, and never throw NoSuchMethodException | Common in malware | medium |
 | 16 | A file written through FileOutputStream/FileWriter does not exist until the stream is closed | Occasional | small |
 | 17 | ProcessBuilder: environment() edits are lost and unreported, redirectOutput/redirectInput files are ignored, exec's envp is not recorded, Process.info … | Occasional | small |
 | 18 | Files open options and directory operations differ: CREATE_NEW and missing-CREATE ignored, WRITE truncates, move/copy of a directory fails, createDire … | Occasional | small |
@@ -42,8 +40,6 @@ been fixed: 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15, 31, 38, 40 and 44 so far
 | 20 | Linux profile: sparse virtual disk and blocked POSIX permission helpers | Occasional | small |
 | 21 | Dates formatted inside JDK code use the analysis machine's time zone, not environment.timeZone | Occasional | small |
 | 22 | HttpClient.Builder.cookieHandler / proxy / authenticator turn the whole client into a placeholder: no request is made or recorded | Occasional | small |
-| 23 | HTTP redirects are never followed (HttpURLConnection default, setInstanceFollowRedirects(true), HttpClient Redirect.ALWAYS/NORMAL) | Occasional | small |
-| 24 | Cipher results that are not a returned byte[] are not recorded: doFinal/update into a caller array, ByteBuffer forms, CipherOutputStream, wrap/unwrap | Occasional | small |
 | 25 | Network configuration cannot make one host fail: no NXDOMAIN, no refused/timeout per endpoint or URL | Occasional | small |
 | 26 | Proxy and credential information is dropped: Socket(Proxy), URL.openConnection(Proxy), Authenticator, ProxySelector | Occasional | small |
 | 27 | NetworkInterface and InetAddress holes used by fingerprinting and LAN code | Occasional | small |
@@ -53,7 +49,7 @@ been fixed: 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15, 31, 38, 40 and 44 so far
 | 32 | TimerTask.cancel(), Timer.cancel() and Timer.purge() do nothing: a cancelled task still runs | Occasional | small |
 | 33 | A woken sleeper is held back until the next sleeper's deadline: sleep(100) measures 1500 ms and threads wake out of deadline order | Occasional | small |
 | 34 | Scripts given to javax.script are neither run nor recorded | Occasional | small |
-| 35 | Two runs with the same config are not identical: KeyGenerator/KeyPairGenerator keys, Collections.shuffle, SplittableRandom and Set.of/Map.of order cha … | Occasional | small |
+| 35 | Two runs with the same config are not identical: Set.of/Map.of iteration order changes every run | Occasional | small |
 | 36 | java.util.prefs.Preferences is a phantom: get returns null instead of the default, puts are not recorded, and the WindowsPreferences registry trick fa … | Occasional | medium |
 | 37 | FileSystems.getDefault() is blocked, SimPath.getFileSystem() throws, and SimPath.startsWith/endsWith/relativize/normalize give wrong answers | Occasional | medium |
 | 39 | Run-time annotations on sample methods, fields and parameters cannot be read; nor can JDK annotation objects on sample classes | Occasional | medium |
@@ -63,7 +59,6 @@ been fixed: 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15, 31, 38, 40 and 44 so far
 | 45 | TLS session details are missing: SSLSocket.getSession() returns null, getServerCertificates() is empty, SSLContext.getDefault() is blocked | Occasional | medium |
 | 46 | A custom ClassLoader's resource overrides are never consulted; a sample's own URLStreamHandler is rejected | Occasional | medium |
 | 47 | ReentrantLock + Condition.await() never releases the lock: the signalling thread blocks for ever | Occasional | medium |
-| 48 | CompletableFuture.supplyAsync/runAsync run the task inline at the call; orTimeout/completeOnTimeout/delayedExecutor never fire; | Occasional | medium |
 | 49 | A guest subclass of ThreadPoolExecutor silently drops its tasks; ThreadFactory arguments are ignored | Occasional | medium |
 | 50 | Small thread and loader fidelity differences a sample can observe | Occasional | medium |
 | 51 | Serializing a sample's own objects fails with NotSerializableException: dev.javabyte.model.InstanceState | Occasional | large |
@@ -78,22 +73,6 @@ been fixed: 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15, 31, 38, 40 and 44 so far
 | 60 | Protected JDK methods called by a sample subclass are not callable (Random.next, ArrayList.removeRange) | Rare | medium |
 | 61 | Several java.util.concurrent classes always fail: CyclicBarrier.await, SynchronousQueue hand-off, DelayQueue.take, ExecutorCompletionService, ForkJoin … | Rare | medium |
 | 62 | Java agent samples get a null Instrumentation and no default entry point | Rare | medium |
-
-## Common in malware
-
-### 7. JDK-internal randomness is not seeded: KeyGenerator, KeyPairGenerator, generated IVs and RSA padding differ between runs
-
-- **Size:** small
-- **What an analyst loses:** Two runs with the same config are not identical, contrary to docs/CONFIG.md ('randomSeed ... SecureRandom'; 'With clockStart and randomSeed both fixed, two runs ... give the same report'). Session keys, key pairs and random IVs come from host entropy, so encrypted artefacts and crypto events cannot be diffed between runs. Also KeyGenerator.getInstance("AES").generateKey() returns a 32-byte key (host JDK 21 default) while the emulated runtime claims Java 1.8.0_361, whose default is 16 bytes.
-- **Evidence:** Probe C07.java run twice in the emulator with defaults. Identical in both runs: 'sr bytes', 'uuid', 'rsa keygen w/ SR' (explicit new SecureRandom()), 'random iv w/ SR', 'math.random'. Different between runs: 'aes keygen' (f532a090... vs 527e2f12..., 64 hex digits = 256-bit), 'rsa keygen modulus' (e077be49... vs 9eda849b...), 'ec keygen', 'random iv' (Cipher.init without IV), 'rsa pkcs1 enc (random pad)'. Code: RandomStubs replaces only SecureRandom objects the guest creates; engines given no SecureRandom fall back to the JDK's own.
-- **Fix:** As suggested: route the forms without a SecureRandom to the overloads that take one, passing a SimSecureRandom drawn from the master seed. Cipher.init already has a stub (CryptoObservers.recordInit), so do it inside that stub rather than registering a second one. Include Signature.initSign (ECDSA/DSA nonces) and KeyAgreement.init. Until fixed, correct the CONFIG.md and AGENTS.md wording. Size small.
-
-### 13. MethodHandles.Lookup.findStatic/findVirtual pick the wrong overload when parameter types are sample classes, and never throw NoSuchMethodException
-
-- **Size:** medium
-- **What an analyst loses:** Wrong method runs silently (wrong value, wrong behaviour) with no gap event. Lookups that should fail return a handle, so a sample's NoSuchMethodException fallback path is never taken. MethodType.equals/toMethodDescriptorString/parameterType also answer with Object for sample classes. Hits invokedynamic/MethodHandle obfuscators that resolve targets from decrypted name+descriptor, especially with overload-induced names (many methods called 'a').
-- **Evidence:** Probe P15.java (ov(A), ov(B extends A), ov(I), ov(Object), same(A)/same(B), a(C,int)/a(B,int)). Real JVM: findStatic(ov,(B)String)->ovB, (I)->ovI, (Object)->ovO, (B[])->ovB[], fromMethodDescriptorString("(LP15$B;I)Ljava/lang/String;")->a(B,int), findVirtual same(B)->sameB; findStatic(ov,(C)String) and findStatic("nosuch") throw NoSuchMethodException; MethodType(String,A).equals(MethodType(String,B)) false. Emulator: ovA, ovA, ovA, ovA[], a(C,int), sameA; findStatic(ov,(C)) = MethodHandle(Object)String, findStatic(nosuch) = MethodHandle()String, a (double) lookup with catch(NoSuchMethodException) fallback returns null instead of taking the fallback; MethodType equals true, descriptor (Ljava/lang/Object;)Ljava/lang/String;. Only reflect.method-handle events, no gap.
-- **Fix:** Two steps. (1) Small, InvokeStubs.methodHandle(): when no declared guest method matches, look the name and descriptor up on the host superclass chain (vm.host method lookup, static or virtual as asked) and throw NoSuchMethodException/IllegalAccessException when it is not there either, instead of only testing vm.host.findClass. This fixes the "nosuch" and catch-fallback cases. (2) For exact overloads, the MethodType stubs must return a stand-in whenever a parameter or the return type is a GuestClass: a GuestMethodType mirror (like Mirrors.MethodMirror) that keeps the exact guest descriptor plus the erased real MethodType, with stubs for the MethodType members guest code uses (parameterType/List/Count/Array, returnType, changeReturnType, change/insert/append/dropParameterTypes, toMethodDescriptorString, descriptorString, equals, hashCode, toString, wrap/unwrap/generic/erase) and unwrapping …
 
 ## Occasional
 
@@ -146,20 +125,6 @@ been fixed: 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15, 31, 38, 40 and 44 so far
 - **What an analyst loses:** Sample stops early with NullPointerException and none of its HttpClient requests appear in the report. Any builder chain containing cookieHandler(new CookieManager()), proxy(ProxySelector.of(..)/getDefault()/NO_PROXY) or authenticator(new Authenticator(){..}) is affected.
 - **Evidence:** Probe P03b.java (emulator only). 'plain', 'executor', 'ssl', 'prio' builders work (302/200 returned, net.http recorded). 'cookie', 'cookie2', 'proxyOf', 'proxyDefault', 'noProxy', 'auth' all print 'T java.lang.NullPointerException' with events policy.blocked {java/net/CookieManager.<init>()V} / {java/net/ProxySelector.of(...)} / {field HttpClient$Builder.NO_PROXY} / gap.phantom-superclass {superclass: java/net/Authenticator}, then gap.unsupported 'HttpClient$Builder.cookieHandler(...) not callable: argument type mismatch', policy.phantom-call HttpClient$Builder.build() and HttpClient.send(...). No net.http event. On a real JVM these builders produce a working client.
 - **Fix:** The allow-list entries work and are in-memory only. Still needed: (1) a stub for Builder.authenticator that accepts the guest's phantom-superclass Authenticator; allow-listing does not help there. (2) Set-Cookie headers are not fed to the CookieManager (my probe: cookies=[] after a Set-Cookie response), so call cookieHandler.put/get in SimHttpClient. (3) Keep CookieHandler.setDefault/getDefault as per-run stub values, never the host JVM's static. (4) Record the proxy from the selector in net.http. The 'return the receiver for builder-style methods' rule is a reasonable fallback but should emit a gap. Size small.
-
-### 23. HTTP redirects are never followed (HttpURLConnection default, setInstanceFollowRedirects(true), HttpClient Redirect.ALWAYS/NORMAL)
-
-- **Size:** small
-- **What an analyst loses:** Behaviour differs and the final URL is never requested: a 301/302 rule returns the redirect response itself with an empty body, so samples fetching a stage through a shortener/CDN link read nothing, and the report lacks the second request. getURL()/HttpResponse.uri() stay at the first URL.
-- **Evidence:** Probes P01.java, P03b.java with cfg01.yaml ('/redir' -> 302 Location: http://other.example.org/final; '/final' -> 200 'final body'). Emulator: 'code=302 url=http://c2.example.com/redir loc=http://other.example.org/final', 'body=' and only one net.http event; HttpClient 'redirAlways -> 302 uri=http://c2.example.com/redir body= redir=ALWAYS'. A real JVM follows a same-protocol redirect by default in HttpURLConnection and always with Redirect.ALWAYS, returning 200 'final body'. Code: SimHttpConnection.Exchange.response() and SimHttpClient perform exactly one network.http() call; setFollowRedirects is 'accepted and ignored' in NetworkStubs. Not listed in README limitations or CONFIG.md.
-- **Fix:** The fix is right in shape and safe (every hop goes through the simulator). Match each client's status handling. HttpURLConnection follows 300-305 and 307 except 304, same scheme only, at most 20 hops, turns POST into GET except on 307, and getURL() changes; 308 is not followed on the emulated Java 8. HttpClient follows 301/302/303/307/308, with 301/302 turning POST into GET, 303 turning anything into GET, and 307/308 keeping method and body; NORMAL refuses https to http. Drop Authorization on a cross-host hop. Honour setFollowRedirects per run, not on the host static. Size small to medium.
-
-### 24. Cipher results that are not a returned byte[] are not recorded: doFinal/update into a caller array, ByteBuffer forms, CipherOutputStream, wrap/unwrap
-
-- **Size:** small
-- **What an analyst loses:** Decrypted configs and payloads go unrecorded. Only byte[]-returning doFinal/update and CipherInputStream produce crypto.cipher-output; the other forms leave just the cipher-init event. Unwrapped session keys (Cipher.unwrap) and wrapped keys never appear; WRAP/UNWRAP are labelled 'mode 3'/'mode 4'.
-- **Evidence:** Probe C02.java run on both (stdout identical, so the computation is right). Cases A 'doFinal(in,off,len,out,off)', B 'update(...,out,0)+doFinal(out,n)', C 'doFinal(ByteBuffer,ByteBuffer)', D 'CipherOutputStream': the plaintext markers PLAIN-A/-B/-C/-D occur in no event, while E (CipherInputStream) gives crypto.cipher-output {preview: 'PLAIN-E cipher input stream secret', stream: true}. Case M (RSA wrap/unwrap of an AES key 'MMMM...'): only crypto.cipher-init {mode: 'mode 3'} and {mode: 'mode 4'}; no output. Code: src/main/java/dev/javabyte/stubs/CryptoObservers.java recordOutput() acts only when 'result instanceof byte[]'; there is no stub for Cipher.wrap/unwrap or CipherOutputStream.
-- **Fix:** The suggested fix is correct and pure observation. Details: the output array is argument 0 for doFinal(out, off), and the last byte[] for the 4- and 5-argument forms (offset 0 when absent). For ByteBuffer forms take a duplicate() of the output buffer before proceed() to know the start position. Bound per-Cipher accumulation by trace.previewLength and count update() parts against the existing Budget. Size small to medium (four pieces plus tests).
 
 ### 25. Network configuration cannot make one host fail: no NXDOMAIN, no refused/timeout per endpoint or URL
 
@@ -224,12 +189,13 @@ been fixed: 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15, 31, 38, 40 and 44 so far
 - **Evidence:** Probe src/P22b.java (emulator judged by report; on JDK 21 the real answer is 'js=null nashorn=null ... no engine'). Emulator: 'ScriptEngineManager ! java.lang.NullPointerException' (getEngineFactories().size() on a placeholder), 'eval = eval result=null invocable=true'; events policy.blocked {constructor javax/script/ScriptEngineManager.<init>()V}, policy.phantom-call javax/script/ScriptEngine.eval(Ljava/lang/String;); grep for the script's URL 'c2.example' in the report finds 0 matches. Nothing about scripting in README/AGENTS/docs.
 - **Fix:** As proposed, with the rule that the stubs never obtain or call a real ScriptEngine (not even when one is on the emulator's class path): record a script event with engine name, text up to trace.previewLength, sha256 and an artifact for eval(String\|Reader, ...), Compilable.compile, CompiledScript.eval and Invocable.invokeFunction/invokeMethod (name and arguments), and for put()/Bindings values; read a Reader argument through the guest so file/URL sources stay simulated. getEngineByName/Extension/MimeType: inert engine for js/JavaScript/nashorn/ECMAScript on Java 8-14 profiles, null otherwise; getEngineFactories returns a real list. The same recording is needed for a direct jdk.nashorn.api.scripting.NashornScriptEngineFactory use. Size small to medium.
 
-### 35. Two runs with the same config are not identical: KeyGenerator/KeyPairGenerator keys, Collections.shuffle, SplittableRandom and Set.of/Map.of order change every run
+### 35. Two runs with the same config are not identical: Set.of/Map.of iteration order changes every run
 
 - **Size:** small
-- **What an analyst loses:** Reports cannot be compared as AGENTS.md promises ('random numbers are already seeded by environment.randomSeed'). A ransomware-style KeyGenerator.getInstance("AES").generateKey() gives a different key, ciphertext and file hashes on each run, and immutable-collection iteration order (which can reorder a sample's actions) follows the host JVM's per-process salt.
-- **Evidence:** Probe src/P17.java run twice with -c cfgclock.yaml (environment.clockStart fixed). Identical in both: Random(), Math.random, ThreadLocalRandom, SecureRandom bytes, UUID, identityHashCode, temp-file names. Different: 'aes key [43,-17,-102,...]' vs '[95,-128,50,...]', 'rsa pub hash -1772152523' vs '-1287931766', 'shuffle [7,2,3,8,5,1,4,6]' vs '[8,7,6,4,1,2,5,3]', 'splittable -1655668798' vs '1110310725', 'Set.of order [a,b,c,d]' vs '[d,c,b,a]', 'Map.of [k1,k2,k3]' vs '[k3,k2,k1]'; report JSON 'events' differ. Code: RandomStubs.java:25 comment 'Not covered: randomness the JDK draws internally, such as a KeyGenerator'.
-- **Fix:** The RandomStubs part is right: pass a seed-derived SimSecureRandom to KeyGenerator.init(int\|spec) and generateKey without init, KeyPairGenerator.initialize(int\|spec) and generateKeyPair without initialize, Cipher.init overloads without a SecureRandom, KeyAgreement.init, Signature.initSign, and stub Collections.shuffle(List), SplittableRandom.<init>(), RandomGenerator/RandomGeneratorFactory defaults and Random.ints-style statics. The Set.of/Map.of part is wrong: there is no java.util.ImmutableCollections.salt property on the JDK in use (javap of java.util.ImmutableCollections on JDK 21 shows SALT32L computed from System.nanoTime() or the CDS dump seed only), so a -D flag does nothing.
+- **Narrowed on 27 December 2026:** keys and key pairs made without a random source, `Collections.shuffle`, `SplittableRandom` and the default `RandomGenerator`s are now seeded (with gap 7). What is left is the order of immutable collections.
+- **What an analyst loses:** Reports cannot always be compared: immutable-collection iteration order (which can reorder a sample's actions) follows the host JVM's per-process salt.
+- **Evidence:** Probe src/P17.java run twice with -c cfgclock.yaml (environment.clockStart fixed). Different: 'Set.of order [a,b,c,d]' vs '[d,c,b,a]', 'Map.of [k1,k2,k3]' vs '[k3,k2,k1]'; report JSON 'events' differ.
+- **Fix:** There is no java.util.ImmutableCollections.salt property on the JDK in use (javap of java.util.ImmutableCollections on JDK 21 shows SALT32L computed from System.nanoTime() or the CDS dump seed only), so a -D flag does nothing. Either stub Set.of/Map.of/Set.copyOf/Map.copyOf/Map.ofEntries to return emulator-owned immutable collections with a fixed order, or document the limit.
 
 ### 36. java.util.prefs.Preferences is a phantom: get returns null instead of the default, puts are not recorded, and the WindowsPreferences registry trick fails
 
@@ -298,13 +264,6 @@ been fixed: 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15, 31, 38, 40 and 44 so far
 - **What an analyst loses:** Sample stops early. The untimed await returns at once as a spurious wake-up while still holding the lock, so the standard 'lock; while(!ready) cond.await(); unlock' loop spins through its 40-sleep budget and is ended holding the lock; the thread that wanted to lock, set the flag and signal is then ended as 'Lock.lock would block forever'. Hand-rolled queues, connection pools and task hand-offs written with Lock/Condition die at the first wait.
 - **Evidence:** Probe src/P09a.java. Real JVM: 'main about to lock; isLocked=false waiters=false', 'cond woke held=true hold=1 wakes=1', 'end'. Emulator: 'main about to lock; isLocked=true waiters=false' then nothing; runs[0] outcome 'blocked', detail 'Lock.lock would block forever'; event thread.stopped {task thread:Thread-0, reason 'SLEEP_BUDGET: task slept 40 times'}; gaps 0. Code: ThreadStubs.installConditions javadoc says 'The condition's lock is not released while waiting (the stub cannot reach it)'; this is not in README/AGENTS/docs.
 - **Fix:** As proposed: have newCondition return a stand-in that knows its lock; await() saves the hold count, releases fully, waits cooperatively for a signal (or the virtual-time timeout), then re-acquires through the existing cooperative acquire the same number of times; throw IllegalMonitorStateException when the lock is not held; signal wakes one waiter, signalAll all. Cover ReentrantReadWriteLock.WriteLock.newCondition and awaitNanos/awaitUntil/awaitUninterruptibly, and make ReentrantLock.hasWaiters/getWaitQueueLength answer from the stand-in. Never call the host Condition.await (it would park the carrier while it holds the baton). Size medium is fair.
-
-### 48. CompletableFuture.supplyAsync/runAsync run the task inline at the call; orTimeout/completeOnTimeout/delayedExecutor never fire; anyOf picks the first argument
-
-- **Size:** medium
-- **What an analyst loses:** Sample stops early or wrong value. An async task that waits for something the caller does next (a latch, a queue the caller fills afterwards) blocks the caller for ever and the entry point ends as 'blocked'. Timeouts on futures never trigger, so the fallback/timeout branch (often 'C2 unreachable, use backup') is never taken, and anyOf returns the slow result.
-- **Evidence:** Probes src/P26a.java and P08.java. Real JVM P26a: 'main continues while async waits', 'async saw go', 'consumed cmd1', 'end'. Emulator: no output at all, runs[0] outcome 'blocked', detail 'CountDownLatch.await would block forever'. P08 real: 'anyOf=fast', 'orTimeout -> TimeoutException', 'completeOnTimeout=dflt', 'delayed >=300:true', 'async thread daemon=true name fj:true'; emulator: 'anyOf=slow', 'no timeout?!', 'completeOnTimeout=late', 'delayed >=300:false', 'daemon=false name fj:false'. Code: ThreadStubs.completableFuture() runs ((Supplier) arg).get() directly and returns completedFuture; orTimeout/completeOnTimeout return the receiver unchanged. README only documents HttpClient.sendAsync as already complete.
-- **Fix:** As proposed: return a pending future and submit the supplier to the scheduler; complete exceptionally with CompletionException on a guest throw; orTimeout/completeOnTimeout as scheduler tasks in virtual time; delayedExecutor as a SimExecutor with a virtual delay. Also route the *Async(fn, executor) overloads and thenApplyAsync/thenRunAsync etc. the same way, make join/get/getNow/isDone see the pending state, and make sure nothing reaches the host ForkJoinPool.commonPool or the host's CompletableFuture delay scheduler thread (guest code must never run off the baton). Size medium is fair.
 
 ### 49. A guest subclass of ThreadPoolExecutor silently drops its tasks; ThreadFactory arguments are ignored
 

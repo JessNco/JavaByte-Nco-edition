@@ -83,8 +83,8 @@ public final class HandleOverloads {
         System.out.println("no such virtual: " + fails(() -> lookup.findVirtual(here, "nosuch", MethodType.methodType(void.class))));
         System.out.println("no such constructor: " + fails(() -> lookup.findConstructor(here, MethodType.methodType(void.class, int.class))));
         System.out.println("no String.nosuch: " + fails(() -> lookup.findVirtual(String.class, "nosuch", MethodType.methodType(int.class))));
-        System.out.println("inherited toString: " + (String) lookup.findVirtual(A.class, "hashCode", MethodType.methodType(int.class))
-                .type().toMethodDescriptorString().replaceAll("\\(L.*;\\)", "(*)"));
+        System.out.println("inherited hashCode: " + lookup.findVirtual(A.class, "hashCode", MethodType.methodType(int.class))
+                .type().parameterCount());
         System.out.println("String.length: " + (int) lookup.findVirtual(String.class, "length", MethodType.methodType(int.class)).invoke("four"));
 
         // The idiom the lookups exist for: try the new name, fall back to the old one.

@@ -174,6 +174,9 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- A call on a missing class that names a size and returns an NIO buffer, such as LWJGL's
+  `MemoryUtil.memAlloc(n)`, gives a zeroed buffer of that size instead of null. Client mods
+  that load a font or an image this way stopped with a `NullPointerException`.
 - Kotlin's reflection library reads the annotations of the sample's classes, as Kotlin mods do
   for each module they register, when `kotlin-reflect` is on the class path. For it,
   `ClassValue` is simulated (a sample's subclass of it ended in a `NullPointerException`),

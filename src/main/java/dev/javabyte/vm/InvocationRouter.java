@@ -444,7 +444,7 @@ public final class InvocationRouter {
             }
             vm.events.addOnce(owner + name + desc, "gap", "phantom-superclass-call",
                     "class", plain.javabyte$state().type.name, "method", owner + '.' + name + desc);
-            Object result = placeholderResult(desc, null);
+            Object result = callResult(desc, null, args);
             vm.events.steering().placeholderAnswered(method, desc, args, result);
             return result;
         }
@@ -795,11 +795,11 @@ public final class InvocationRouter {
 
     /**
      * A call answered by a placeholder: recorded with its arguments ({@link #refusedOnce}),
-     * and given {@link #placeholderResult}.
+     * and given {@link #callResult}.
      */
     private Object phantomCall(String type, String name, String desc, PhantomObject receiver, Object[] args) {
         refusedOnce(type + name + desc, args, "phantom-call", "method", type + '.' + name + desc);
-        Object result = placeholderResult(desc, receiver);
+        Object result = callResult(desc, receiver, args);
         vm.events.steering().placeholderAnswered(type + '.' + name + desc, desc, args, result);
         return result;
     }
@@ -974,6 +974,58 @@ public final class InvocationRouter {
                 return java.util.stream.Stream.empty();
             default:
                 return null;
+        }
+    }
+
+    /** {@link #placeholderResult} for a call whose arguments are known: they say how large a buffer it was asked for. */
+    private Object callResult(String desc, PhantomObject receiver, Object[] args) {
+        Object result = placeholderResult(desc, receiver);
+        return result != null ? result : requestedBuffer(desc, args);
+    }
+
+    /** The largest buffer made for a call on a placeholder, in bytes. A larger request gets null, as before. */
+    private static final int MAX_BUFFER_BYTES = 64 << 20;
+
+    /**
+     * For a call on a placeholder that names a size and returns an NIO buffer: a zeroed buffer
+     * of that size. Such a method is an allocator ({@code MemoryUtil.memAlloc(int)},
+     * {@code BufferUtils.createByteBuffer(int)}, a stack's {@code mallocInt(int)}), which never
+     * returns null, and the sample's next step is to write into what it got.
+     *
+     * <p>The size is the last {@code int} parameter; an alignment or an address comes before
+     * it. Without one the result stays null: the call may be a source of buffers read until it
+     * has no more. The buffer is ordinary memory of the emulator's, never native memory, and
+     * has the byte order native code uses, little-endian on every simulated machine.
+     */
+    private static Object requestedBuffer(String desc, Object[] args) {
+        Type type = Type.getReturnType(desc);
+        if (type.getSort() != Type.OBJECT || !type.getInternalName().startsWith("java/nio/")) {
+            return null;
+        }
+        Type[] parameters = Type.getArgumentTypes(desc);
+        int size = -1;
+        for (int i = 0; i < parameters.length && i < args.length; i++) {
+            if (parameters[i].getSort() == Type.INT && args[i] instanceof Integer given) {
+                size = given;
+            }
+        }
+        if (size < 0) {
+            return null;
+        }
+        try {
+            return switch (type.getInternalName()) {
+                case "java/nio/ByteBuffer" -> size > MAX_BUFFER_BYTES ? null
+                        : java.nio.ByteBuffer.allocate(size).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                case "java/nio/CharBuffer" -> size > MAX_BUFFER_BYTES / 2 ? null : java.nio.CharBuffer.allocate(size);
+                case "java/nio/ShortBuffer" -> size > MAX_BUFFER_BYTES / 2 ? null : java.nio.ShortBuffer.allocate(size);
+                case "java/nio/IntBuffer" -> size > MAX_BUFFER_BYTES / 4 ? null : java.nio.IntBuffer.allocate(size);
+                case "java/nio/FloatBuffer" -> size > MAX_BUFFER_BYTES / 4 ? null : java.nio.FloatBuffer.allocate(size);
+                case "java/nio/LongBuffer" -> size > MAX_BUFFER_BYTES / 8 ? null : java.nio.LongBuffer.allocate(size);
+                case "java/nio/DoubleBuffer" -> size > MAX_BUFFER_BYTES / 8 ? null : java.nio.DoubleBuffer.allocate(size);
+                default -> null;
+            };
+        } catch (OutOfMemoryError tooLarge) {
+            return null;
         }
     }
 

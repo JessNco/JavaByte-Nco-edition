@@ -67,14 +67,81 @@ public final class SimHttpClient extends HttpClient {
 
     @Override
     public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> handler) throws IOException {
-        Map<String, String> requestHeaders = new LinkedHashMap<>();
-        request.headers().map().forEach((name, values) -> requestHeaders.put(name, String.join(", ", values)));
-        NetworkSimulator.HttpResponse answer = network.http(request.method(), request.uri().toString(), requestHeaders, body(request));
+        HttpRequest current = request;
+        byte[] body = body(request);
+        Response<T> previous = null;
+        for (int hops = 0;; hops++) {
+            Map<String, String> requestHeaders = new LinkedHashMap<>();
+            current.headers().map().forEach((name, values) -> requestHeaders.put(name, String.join(", ", values)));
+            NetworkSimulator.HttpResponse answer = network.http(current.method(), current.uri().toString(), requestHeaders, body);
 
-        Map<String, List<String>> fields = new LinkedHashMap<>();
-        answer.headers().forEach((name, value) -> fields.put(name, List.of(value)));
-        HttpHeaders headers = HttpHeaders.of(fields, (name, value) -> true);
-        return new Response<>(request, answer.status(), headers, read(handler, answer.status(), headers, answer.body()));
+            Map<String, List<String>> fields = new LinkedHashMap<>();
+            answer.headers().forEach((name, value) -> fields.put(name, List.of(value)));
+            HttpHeaders headers = HttpHeaders.of(fields, (name, value) -> true);
+            // Each hop is a request of its own through the simulator, so the report shows the
+            // whole chain; the response the sample gets is the last one, with the others behind it.
+            HttpRequest next = hops < MAX_REDIRECTS ? redirect(current, answer.status(), headers, body) : null;
+            if (next == null) {
+                return new Response<>(current, answer.status(), headers, read(handler, answer.status(), headers, answer.body()), previous);
+            }
+            previous = new Response<>(current, answer.status(), headers, null, previous);
+            if (!next.method().equals(current.method())) {
+                body = new byte[0];
+            }
+            current = next;
+        }
+    }
+
+    /** The JDK's {@code jdk.httpclient.redirects.retrylimit} default. */
+    private static final int MAX_REDIRECTS = 5;
+
+    /**
+     * The request a redirect leads to under this client's policy, or null when the response is
+     * final. As the JDK's client: 301 and 302 turn POST into GET, 303 turns everything into
+     * GET, 307 and 308 keep method and body; {@code NORMAL} does not go from https to http.
+     */
+    private HttpRequest redirect(HttpRequest request, int status, HttpHeaders headers, byte[] body) {
+        if (settings.redirect == Redirect.NEVER || status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
+            return null;
+        }
+        String location = headers.firstValue("Location").orElse(null);
+        if (location == null) {
+            return null;
+        }
+        URI target;
+        try {
+            target = request.uri().resolve(location);
+        } catch (IllegalArgumentException unusable) {
+            return null;
+        }
+        if (target.getScheme() == null || !target.getScheme().equalsIgnoreCase("http") && !target.getScheme().equalsIgnoreCase("https")
+                || settings.redirect == Redirect.NORMAL && "https".equalsIgnoreCase(request.uri().getScheme())
+                        && "http".equalsIgnoreCase(target.getScheme())) {
+            return null;
+        }
+        String method = status == 303 || status != 307 && status != 308 && request.method().equals("POST") ? "GET" : request.method();
+        boolean keepsBody = method.equals(request.method()) && body.length > 0;
+        try {
+            HttpRequest.Builder next = HttpRequest.newBuilder(target)
+                    .method(method, keepsBody ? HttpRequest.BodyPublishers.ofByteArray(body) : HttpRequest.BodyPublishers.noBody());
+            boolean sameServer = target.getHost() != null && target.getHost().equalsIgnoreCase(request.uri().getHost());
+            request.headers().map().forEach((name, values) -> {
+                if (sameServer || !name.equalsIgnoreCase("Authorization")) {
+                    for (String value : values) {
+                        try {
+                            next.header(name, value);
+                        } catch (IllegalArgumentException restricted) {
+                            // a header the builder sets itself
+                        }
+                    }
+                }
+            });
+            request.timeout().ifPresent(next::timeout);
+            request.version().ifPresent(next::version);
+            return next.build();
+        } catch (IllegalArgumentException | IllegalStateException unusable) {
+            return null;
+        }
     }
 
     @Override
@@ -273,23 +340,26 @@ public final class SimHttpClient extends HttpClient {
         @Override public String standsFor() { return "java/net/http/HttpResponse$ResponseInfo"; }
     }
 
-    /** The simulated response. HTTP/1.1, no redirect chain and no TLS session, since no connection existed. */
+    /** The simulated response. HTTP/1.1 and no TLS session, since no connection existed. */
     public static final class Response<T> implements HttpResponse<T>, StandIn {
         private final HttpRequest request;
         private final int status;
         private final HttpHeaders headers;
         private final T body;
+        /** The redirect response that led to this one, or null. */
+        private final Response<T> previous;
 
-        Response(HttpRequest request, int status, HttpHeaders headers, T body) {
+        Response(HttpRequest request, int status, HttpHeaders headers, T body, Response<T> previous) {
             this.request = request;
             this.status = status;
             this.headers = headers;
             this.body = body;
+            this.previous = previous;
         }
 
         @Override public int statusCode() { return status; }
         @Override public HttpRequest request() { return request; }
-        @Override public Optional<HttpResponse<T>> previousResponse() { return Optional.empty(); }
+        @Override public Optional<HttpResponse<T>> previousResponse() { return Optional.ofNullable(previous); }
         @Override public HttpHeaders headers() { return headers; }
         @Override public T body() { return body; }
         @Override public Optional<SSLSession> sslSession() { return Optional.empty(); }

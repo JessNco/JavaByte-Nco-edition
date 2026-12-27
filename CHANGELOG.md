@@ -174,6 +174,36 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- Randomness the JDK draws for itself is seeded from `environment.randomSeed`: a
+  `KeyGenerator`, `KeyPairGenerator`, `Cipher`, `Signature` or `KeyAgreement` the sample
+  gives no `SecureRandom` got the analysis machine's entropy, so session keys, key pairs,
+  generated IVs, RSA padding and signatures differed between two runs of the same config.
+  `Collections.shuffle(list)`, `new SplittableRandom()` and the default `RandomGenerator`s are
+  seeded too, and a default AES key has the 128 bits of the advertised Java 8, not the
+  analysis JVM's 256 (docs/GAPS.md 7 and most of 35; the order of `Set.of` and `Map.of` is
+  still the analysis JVM's).
+- `MethodHandles.Lookup.findStatic`, `findVirtual` and `findConstructor` pick the overload
+  whose types are the ones asked for, also where overloads differ only in the sample's own
+  classes (an obfuscator's many methods called `a`), and throw `NoSuchMethodException` for a
+  method that is not there, so a sample's fallback runs. A `MethodType` that names a class of
+  the sample's keeps it: `parameterType`, `toMethodDescriptorString`, `equals` and
+  `toString` answer as on a real JVM (GAPS 13).
+- `CompletableFuture.supplyAsync`, `runAsync` and `completeAsync` run their task beside the
+  caller, on a daemon worker thread named as the common pool's or on the executor given,
+  instead of inside the call. A task that waits for what its caller does next no longer ends
+  the run as `blocked`. `orTimeout` and `completeOnTimeout` fire when their virtual time is
+  up, `delayedExecutor` delays, and `anyOf` gives the first result (GAPS 48).
+- HTTP redirects are followed. `HttpURLConnection` follows 300 to 307 as the JDK's does (same
+  protocol, at most 20 hops, POST becomes GET except on 307, `getURL()` moves), unless
+  `setInstanceFollowRedirects(false)` or a `setFollowRedirects(false)` in the same run;
+  `HttpClient` follows 301, 302, 303, 307 and 308 under `Redirect.ALWAYS` and `NORMAL`.
+  Each hop is a `net.http` event and can have a rule, so the address a shortener leads to is
+  in the report; `Authorization` is not sent on to another server (GAPS 23).
+- Cipher output that is not returned as a new array is recorded: `doFinal` and `update` into
+  the caller's array or `ByteBuffer`, and everything a `CipherOutputStream` passes on
+  (`stream: true`, with `input` when encrypting). `Cipher.wrap` and `unwrap` give
+  `crypto.key-wrap` and `crypto.key-unwrap` with the key, and their `cipher-init` mode is
+  `wrap` or `unwrap` instead of `mode 3` and `mode 4` (GAPS 24).
 - A call on a missing class that names a size and returns an NIO buffer, such as LWJGL's
   `MemoryUtil.memAlloc(n)`, gives a zeroed buffer of that size instead of null. Client mods
   that load a font or an image this way stopped with a `NullPointerException`.

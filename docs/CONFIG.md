@@ -118,7 +118,7 @@ which may be 0.
 | `clockStart` | now | Start of the virtual clock, ISO-8601 |
 | `timeZone` | `America/New_York` | The guest's time zone (`TimeZone.getDefault()`, `user.timezone`, `Date.toString()`, `Calendar`, date formats). The host's own zone is never shown |
 | `locale` | `en-US` | The guest's language and region as a language tag (`Locale.getDefault()`, `user.language`, `user.country`, `String.format`, number and date formats) |
-| `randomSeed` | `1247901281` | Seed for `Math.random`, `new Random()`, `SecureRandom`, `ThreadLocalRandom` and `UUID.randomUUID`. `null` uses real entropy |
+| `randomSeed` | `1247901281` | Seed for `Math.random`, `new Random()`, `SecureRandom`, `ThreadLocalRandom`, `UUID.randomUUID`, `Collections.shuffle` and `SplittableRandom`, and for what the JDK draws when the sample names no random source: generated keys and key pairs, a cipher's own IV and padding, signatures. `null` uses real entropy |
 | `manufacturer` | `Dell Inc.` | Computer maker shown by wmic, systeminfo and /sys/class/dmi |
 | `model` | `OptiPlex 7050` | Computer model shown by wmic, systeminfo and /sys/class/dmi |
 | `processors` | `4` | Logical processors: `Runtime.availableProcessors`, `NUMBER_OF_PROCESSORS`, the management beans, wmic and /proc/cpuinfo |

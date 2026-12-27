@@ -1,11 +1,13 @@
 package dev.javabyte.stubs;
 
 import dev.javabyte.env.SimCipherInputStream;
+import dev.javabyte.env.SimCipherOutputStream;
 import dev.javabyte.host.CallContext;
 import dev.javabyte.vm.Values;
 import dev.javabyte.vm.VirtualMachine;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.security.Key;
 import java.security.MessageDigest;
@@ -32,8 +34,9 @@ import javax.crypto.spec.PBEParameterSpec;
  * recorded too, because samples derive their keys with them: a password, salt and iteration
  * count, or the text a key is the hash of, is often the finding that unlocks everything else.
  *
- * <p>Keys, key derivations and final cipher output (including what is read through a
- * {@code CipherInputStream}) are always recorded. Hashes, MACs and
+ * <p>Keys, key derivations, wrapped keys and final cipher output (including what is read
+ * through a {@code CipherInputStream} or written through a {@code CipherOutputStream}) are
+ * always recorded. Hashes, MACs and
  * partial cipher output can be produced without end (a hand-written key stretching loop, a
  * large file decrypted in blocks), so they draw on a {@link Budget} that leaves most of the
  * category free for the rest.
@@ -52,6 +55,9 @@ final class CryptoObservers {
         vm.stubs.on("javax/crypto/Cipher", "updateAAD", ctx -> recordAad(ctx, budget));
         vm.stubs.on("javax/crypto/SecretKeyFactory", "generateSecret", CryptoObservers::recordDerivation);
         vm.stubs.on("javax/crypto/CipherInputStream", "<init>", CryptoObservers::recordingStream);
+        vm.stubs.on("javax/crypto/CipherOutputStream", "<init>", ctx -> recordingOutputStream(ctx, plaintexts));
+        vm.stubs.on("javax/crypto/Cipher", "wrap", CryptoObservers::recordWrap);
+        vm.stubs.on("javax/crypto/Cipher", "unwrap", CryptoObservers::recordWrap);
 
         Inputs inputs = new Inputs(budget);
         for (String owner : new String[] {"java/security/MessageDigest", "javax/crypto/Mac"}) {
@@ -83,7 +89,9 @@ final class CryptoObservers {
      */
     private static Object recordInit(CallContext ctx, Plaintexts plaintexts) {
         VirtualMachine vm = ctx.vm;
-        Object result = ctx.proceed();
+        // With the machine's random source where the sample names none, so that an IV or
+        // padding the cipher makes up is the same in every run.
+        Object result = RandomStubs.proceedSeeded(ctx);
         Cipher cipher = (Cipher) ctx.receiver;
         String key = ctx.argCount() > 1 && ctx.arg(1) instanceof Key k && k.getEncoded() != null
                 ? HexFormat.of().formatHex(k.getEncoded()) : null;
@@ -91,7 +99,13 @@ final class CryptoObservers {
         String iv = ivBytes == null ? null : HexFormat.of().formatHex(ivBytes);
         Object spec = ctx.argCount() > 2 ? ctx.arg(2) : null;
         // Opmode 1 is ENCRYPT_MODE, 2 is DECRYPT_MODE.
-        String mode = ctx.intArg(0) == Cipher.ENCRYPT_MODE ? "encrypt" : ctx.intArg(0) == Cipher.DECRYPT_MODE ? "decrypt" : "mode " + ctx.intArg(0);
+        String mode = switch (ctx.intArg(0)) {
+            case Cipher.ENCRYPT_MODE -> "encrypt";
+            case Cipher.DECRYPT_MODE -> "decrypt";
+            case Cipher.WRAP_MODE -> "wrap";
+            case Cipher.UNWRAP_MODE -> "unwrap";
+            default -> "mode " + ctx.intArg(0);
+        };
         plaintexts.started(cipher, ctx.intArg(0) == Cipher.ENCRYPT_MODE);
         if (spec instanceof PBEParameterSpec pbe) {
             // A password-based cipher: the key above is the password, and the real key
@@ -184,6 +198,10 @@ final class CryptoObservers {
                     ? null : Arrays.copyOfRange(data, offset, offset + length);
         }
 
+        boolean encrypting(Cipher cipher) {
+            return feeds.containsKey(cipher);
+        }
+
         /** Adds one call's input; returns it if this cipher is encrypting, else null. */
         byte[] add(CallContext ctx, byte[] data) {
             Inputs.Feed feed = feeds.get(ctx.receiver);
@@ -249,15 +267,19 @@ final class CryptoObservers {
      * given: one block of a longer stream, marked as such and counted against that budget.
      * When the cipher is encrypting, the event also has {@code input}: the plaintext, for
      * {@code doFinal} all of it since the message began, for {@code update} that call's part.
-     * Only the forms that return the bytes are recorded, not those that fill the caller's array.
+     * The forms that fill the caller's array or buffer and return a count are recorded like
+     * those that return the bytes.
      */
     private static Object recordOutput(CallContext ctx, Budget partial, Plaintexts plaintexts) {
         byte[] given = Plaintexts.input(ctx);
+        // The output buffer's position moves as it is filled, so where the output starts is noted first.
+        ByteBuffer filled = ctx.argCount() == 2 && ctx.arg(1) instanceof ByteBuffer buffer ? buffer.duplicate() : null;
         Object result = ctx.proceed(); // invalid arguments throw here, before anything is kept
         byte[] plain = plaintexts.add(ctx, given);
         String input = partial == null ? plaintexts.finished(ctx)
                 : plain == null || plain.length == 0 ? null : Values.preview(plain, previewLength(ctx));
-        if (result instanceof byte[] output && output.length > 0) {
+        byte[] output = written(ctx, result, filled);
+        if (output != null && output.length > 0) {
             String algorithm = ((Cipher) ctx.receiver).getAlgorithm();
             String preview = Values.preview(output, previewLength(ctx));
             if (partial == null) {
@@ -268,6 +290,78 @@ final class CryptoObservers {
                         "algorithm", algorithm, "size", output.length, "preview", preview, "partial", true,
                         "input", input);
             }
+        }
+        return result;
+    }
+
+    /**
+     * What a {@code doFinal} or {@code update} call produced: the array it returned, or the
+     * part of the caller's array or buffer it filled, which the returned count gives the
+     * length of. Null when there is nothing, or the arguments are not of a known form.
+     *
+     * @param filled a duplicate of the output buffer taken before the call, or null
+     */
+    private static byte[] written(CallContext ctx, Object result, ByteBuffer filled) {
+        if (result instanceof byte[] returned) {
+            return returned;
+        }
+        if (!(result instanceof Integer count) || count <= 0) {
+            return null;
+        }
+        if (filled != null) {
+            if (count > filled.remaining()) {
+                return null;
+            }
+            byte[] output = new byte[count];
+            filled.get(output);
+            return output;
+        }
+        // doFinal(output, offset); (input, offset, length, output); (input, offset, length, output, offset)
+        int at = ctx.argCount() == 2 ? 0 : ctx.argCount() == 4 || ctx.argCount() == 5 ? 3 : -1;
+        if (at < 0 || !(ctx.arg(at) instanceof byte[] output)) {
+            return null;
+        }
+        int offset = ctx.argCount() == 4 ? 0 : ctx.arg(at + 1) instanceof Integer given ? given : -1;
+        return offset < 0 || count > output.length - offset ? null : Arrays.copyOfRange(output, offset, offset + count);
+    }
+
+    /**
+     * {@code new CipherOutputStream(out, cipher)}: the same stream, which also reports what
+     * the cipher passed on to {@code out} as one {@code cipher-output} event marked
+     * {@code stream}, once the stream is closed. For an encrypting cipher the event also has
+     * {@code input}, the plaintext the sample wrote.
+     */
+    private static Object recordingOutputStream(CallContext ctx, Plaintexts plaintexts) {
+        if (ctx.argCount() != 2 || !(ctx.arg(0) instanceof OutputStream out) || !(ctx.arg(1) instanceof Cipher cipher)) {
+            return ctx.proceed(); // nothing to write to; the JDK's constructor says what is wrong
+        }
+        VirtualMachine vm = ctx.vm;
+        return new SimCipherOutputStream(out, cipher, previewLength(ctx), (writtenStart, written, producedStart, produced) -> {
+            String preview = Values.preview(producedStart, producedStart.length)
+                    + (produced > producedStart.length ? "...(" + produced + " bytes)" : "");
+            String input = !plaintexts.encrypting(cipher) || written == 0 ? null
+                    : Values.preview(writtenStart, writtenStart.length) + (written > writtenStart.length ? "...(" + written + " bytes)" : "");
+            vm.events.addOnce("stream-out:" + produced + VirtualMachine.sha256(producedStart), "crypto", "cipher-output",
+                    "algorithm", cipher.getAlgorithm(), "size", produced, "preview", preview, "stream", true, "input", input);
+        });
+    }
+
+    /**
+     * {@code Cipher.wrap} and {@code Cipher.unwrap}: the key that was protected and its wrapped
+     * form. A session key sent to the server under its public key, or received and unwrapped,
+     * is the key the rest of the traffic is read with.
+     */
+    private static Object recordWrap(CallContext ctx) {
+        Object result = ctx.proceed();
+        boolean wrapping = ctx.name.equals("wrap");
+        Object keyObject = wrapping ? ctx.arg(0) : result;
+        Object wrappedObject = wrapping ? result : ctx.arg(0);
+        if (keyObject instanceof Key key && wrappedObject instanceof byte[] wrapped && ctx.receiver instanceof Cipher cipher) {
+            byte[] encoded = key.getEncoded();
+            ctx.vm.events.addOnce(ctx.name + VirtualMachine.sha256(wrapped), "crypto", wrapping ? "key-wrap" : "key-unwrap",
+                    "algorithm", cipher.getAlgorithm(), "keyAlgorithm", key.getAlgorithm(),
+                    "key", encoded == null ? null : hex(encoded, previewLength(ctx)),
+                    "wrapped", hex(wrapped, previewLength(ctx)), "size", wrapped.length);
         }
         return result;
     }

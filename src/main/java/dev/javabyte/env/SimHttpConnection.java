@@ -36,8 +36,17 @@ public final class SimHttpConnection extends HttpsURLConnection {
      */
     public SimHttpConnection(URL url, NetworkSimulator network) {
         super(url);
+        setInstanceFollowRedirects(network.followRedirects);
         // The JDK's connected flag is set by connect() or the exchange, whichever comes first.
-        this.exchange = new Exchange(url, network, () -> connected = true);
+        this.exchange = new Exchange(url, network, () -> connected = true, new Redirected() {
+            @Override public boolean follows() { return getInstanceFollowRedirects() && !streams(); }
+            @Override public void moved(URL to, String newMethod) { SimHttpConnection.this.url = to; method = newMethod; }
+        });
+    }
+
+    /** Whether the sample chose a streaming mode, in which the body goes out as it is written and cannot be sent again. */
+    private boolean streams() {
+        return fixedContentLengthLong >= 0 || fixedContentLength >= 0 || chunkLength > 0;
     }
 
     /**
@@ -50,7 +59,7 @@ public final class SimHttpConnection extends HttpsURLConnection {
 
     /** Opens the connection without sending; asking for the output stream does this too, as on a real JVM. */
     private void open() throws IOException {
-        exchange.connect(() -> method, () -> fixedContentLengthLong >= 0 || fixedContentLength >= 0 || chunkLength > 0);
+        exchange.connect(() -> method, this::streams);
     }
 
     /** Request headers are fixed once the connection is open; a real JVM refuses with these words. */
@@ -95,13 +104,21 @@ public final class SimHttpConnection extends HttpsURLConnection {
         /** A plain HTTP connection; {@link SimHttpConnection#open} chooses it for {@code http:} URLs. */
         public Plain(URL url, NetworkSimulator network) {
             super(url);
+            setInstanceFollowRedirects(network.followRedirects);
             // The JDK's connected flag is set by connect() or the exchange, whichever comes first.
-            this.exchange = new Exchange(url, network, () -> connected = true);
+            this.exchange = new Exchange(url, network, () -> connected = true, new Redirected() {
+                @Override public boolean follows() { return getInstanceFollowRedirects() && !streams(); }
+                @Override public void moved(URL to, String newMethod) { Plain.this.url = to; method = newMethod; }
+            });
+        }
+
+        private boolean streams() {
+            return fixedContentLengthLong >= 0 || fixedContentLength >= 0 || chunkLength > 0;
         }
 
         /** Opens the connection without sending; asking for the output stream does this too, as on a real JVM. */
         private void open() throws IOException {
-            exchange.connect(() -> method, () -> fixedContentLengthLong >= 0 || fixedContentLength >= 0 || chunkLength > 0);
+            exchange.connect(() -> method, this::streams);
         }
 
         /** Request headers are fixed once the connection is open; a real JVM refuses with these words. */
@@ -131,13 +148,24 @@ public final class SimHttpConnection extends HttpsURLConnection {
         @Override public long getContentLengthLong() { return getContentLength(); }
     }
 
+    /** What an exchange asks of, and tells, the connection it belongs to when a response redirects. */
+    private interface Redirected {
+        /** Whether the connection follows redirects: the sample's setting, and never in a streaming mode. */
+        boolean follows();
+
+        /** The connection now stands for this URL and method, as {@code getURL()} and {@code getRequestMethod()} then say. */
+        void moved(URL to, String newMethod);
+    }
+
     /**
      * The request the guest builds and the simulated response, shared by both connection types.
      * Each method takes the connection's current request method, which lives in the JDK
      * superclass.
      */
     private static final class Exchange {
-        private final URL url;
+        /** The URL the next request goes to: the connection's own, then each redirect's target. */
+        private URL url;
+        private final Redirected redirected;
         private final NetworkSimulator network;
         private final ByteArrayOutputStream requestBody = new ByteArrayOutputStream();
         private final Map<String, String> requestHeaders = new LinkedHashMap<>();
@@ -147,8 +175,9 @@ public final class SimHttpConnection extends HttpsURLConnection {
         private boolean opened;
 
         /** @param onConnected run once the exchange has happened, to set the connection's state */
-        Exchange(URL url, NetworkSimulator network, Runnable onConnected) {
+        Exchange(URL url, NetworkSimulator network, Runnable onConnected, Redirected redirected) {
             this.url = url;
+            this.redirected = redirected;
             this.network = network;
             this.onConnected = onConnected;
         }
@@ -186,10 +215,67 @@ public final class SimHttpConnection extends HttpsURLConnection {
         /** The exchange happens lazily, on the first call that needs the response, as with the real class. */
         NetworkSimulator.HttpResponse response(String method) throws IOException {
             if (response == null) {
-                response = network.http(effective(method), url.toString(), requestHeaders, requestBody.toByteArray());
+                String sent = effective(method);
+                byte[] body = requestBody.toByteArray();
+                Map<String, String> headers = requestHeaders;
+                response = network.http(sent, url.toString(), headers, body);
+                // Each hop is a request of its own through the simulator, so the report shows
+                // the whole chain and a rule can answer any step of it.
+                for (int hops = 0; hops < MAX_REDIRECTS && redirected.follows(); hops++) {
+                    URL target = redirectTarget(response);
+                    if (target == null) {
+                        break;
+                    }
+                    if (sent.equals("POST") && response.status() != 307) {
+                        sent = "GET"; // as the JDK does, unless http.strictPostRedirect is set
+                        body = new byte[0];
+                    }
+                    if (!target.getHost().equalsIgnoreCase(url.getHost())) {
+                        headers = new LinkedHashMap<>(headers);
+                        headers.keySet().removeIf(name -> name.equalsIgnoreCase("Authorization")); // not for another server
+                    }
+                    url = target;
+                    redirected.moved(target, sent);
+                    response = network.http(sent, target.toString(), headers, body);
+                }
                 onConnected.run();
             }
             return response;
+        }
+
+        /** The JDK's {@code http.maxRedirects} default. */
+        private static final int MAX_REDIRECTS = 20;
+
+        /**
+         * Where a response sends the client, as the JDK's connection decides it: a status from
+         * 300 to 307 other than 304, 305 and 306, with a Location of the same protocol. Null
+         * for anything else, including 308, which this client does not follow.
+         */
+        private URL redirectTarget(NetworkSimulator.HttpResponse answer) {
+            int status = answer.status();
+            if (status < 300 || status > 307 || status == 304 || status == 305 || status == 306) {
+                return null;
+            }
+            String location = null;
+            for (Map.Entry<String, String> header : answer.headers().entrySet()) {
+                if (header.getKey().equalsIgnoreCase("Location")) {
+                    location = header.getValue();
+                }
+            }
+            if (location == null) {
+                return null;
+            }
+            try {
+                URL target;
+                try {
+                    target = new URL(location);
+                } catch (java.net.MalformedURLException relative) {
+                    target = new URL(url, location);
+                }
+                return url.getProtocol().equalsIgnoreCase(target.getProtocol()) ? target : null;
+            } catch (java.net.MalformedURLException unusable) {
+                return null;
+            }
         }
 
         void setRequestProperty(String key, String value) {

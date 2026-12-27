@@ -49,6 +49,7 @@ Everything here also works for a person; it is just written as a procedure.
    | `summary.filesWritten` contains a `.jar` or `.class` | Run JavaByte on the copy under `dropped/` |
    | Events `file.read-missing` | Add the file under `environment.files` |
    | Events `net.http` with `matchedRule: none` | Add a rule under `network.http` to feed a reply |
+   | The sample follows a link that only redirects (a shortener) | Give the rule a `status` of 302 and a `Location` header, and a second rule for the address it leads to; each hop is its own `net.http` event |
    | Event `net.remote-jar` (`not fetched`) | The sample wants an archive through `jar:http://...!/`. If you have the archive, add a `network.http` rule with it as `bodyFile` and set `network.remoteJars` to `ask`; allow only questions of kind `remote-jar-simulated`. Downloading it from the real server is the person's decision, not yours |
    | The sample downloads to a file by the server's name (`BodyHandlers.ofFileDownload`) and fails with "No Content-Disposition header" | Give the rule a `Content-Disposition: attachment; filename="..."` header |
    | Run ended `sleep-budget` in a retry loop | Supply the reply it is waiting for, or raise `limits.maxSleeps` |
@@ -63,7 +64,7 @@ Everything here also works for a person; it is just written as a procedure.
    | Event `crypto.not-recorded` | The sample hashes or decrypts in a long loop and later hashes, MACs and partial cipher output were left out. Keys and final output are still there; raise `limits.maxEventsPerCategory` to see more |
    | `gap.unsupported` naming WebSocket | WebSocket is not simulated. Look for the address in `string.returned` events |
    | A mod class whose work starts in its constructor (a Forge `@Mod` class) | Use `type: method` with `method: '<init>'`. Parameters you give no value for, whose class is missing, become placeholders |
-   | You need to compare two runs | Set `environment.clockStart`; random numbers are already seeded by `environment.randomSeed` |
+   | You need to compare two runs | Set `environment.clockStart`; random numbers, generated keys and IVs included, are already seeded by `environment.randomSeed` |
 
 5. **Stop** when a further run adds nothing new, and summarise.
 
@@ -173,7 +174,7 @@ Useful single events:
   contents is not what it does with real ones; say so in a finding, or give `args`.
 - `lifecycle.silent-loop`: `instructions`, `location`, `stack`. The guest ran that long without
   recording anything; `stack` shows the loop. Often the sign that a wait will never end.
-- `crypto.cipher-init`: `algorithm`, `mode`, `key` (hex), `iv` (hex; also when the cipher
+- `crypto.cipher-init`: `algorithm`, `mode` (`encrypt`, `decrypt`, `wrap`, `unwrap`), `key` (hex), `iv` (hex; also when the cipher
   chose it itself), and where they apply `tagBits` (GCM) and `counter` (ChaCha20). For a
   password-based cipher (`PBEWith...`) the key is the password, and `salt` (hex) and
   `iterations` are given too.
@@ -184,7 +185,11 @@ Useful single events:
   about to send or hold to ransom.
   With `partial: true` it is one block from `Cipher.update`, part of a longer stream. With
   `stream: true` it is everything read through one `CipherInputStream`, recorded when the
-  stream ended or was closed; `size` is the whole length.
+  stream ended or was closed, or everything one `CipherOutputStream` passed on, recorded when
+  it was closed; `size` is the whole length.
+- `crypto.key-wrap`, `crypto.key-unwrap`: `algorithm`, `keyAlgorithm`, `key` (hex), `wrapped`
+  (hex), `size`. A key protected with `Cipher.wrap` or recovered with `unwrap`, usually the
+  session key the sample sends to or gets from its server.
 - `crypto.key-derivation`: `algorithm`, `password`, `salt` (hex), `iterations`, `keyLength`, `key`
   (hex). A password-based key, such as PBKDF2, with everything needed to derive it again. When
   the password is not plain text (obfuscators build them from arbitrary values),

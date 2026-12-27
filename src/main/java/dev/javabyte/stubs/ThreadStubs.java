@@ -154,7 +154,7 @@ final class ThreadStubs {
             return null;
         });
 
-        installExecutors(vm);
+        installExecutors(vm, threads);
         installBlockingCalls(vm);
         installParallelism(vm);
     }
@@ -478,7 +478,7 @@ final class ThreadStubs {
         return null;
     }
 
-    private static void installExecutors(VirtualMachine vm) {
+    private static void installExecutors(VirtualMachine vm, GuestThreads threads) {
         StubRegistry stubs = vm.stubs;
         stubs.onClass("java/util/concurrent/Executors", ctx -> {
             switch (ctx.name) {
@@ -501,10 +501,14 @@ final class ThreadStubs {
         stubs.on("java/util/Timer", "<init>", ctx -> new SimTimer());
 
         // CompletableFuture is safe as a value, but its *Async methods hand work to a thread
-        // pool. Each is redirected to its synchronous twin. The same calls made through the
+        // pool and its timeouts to a timer thread. Tasks and timeouts run on the scheduler
+        // instead; a dependent *Async stage is redirected to its synchronous twin, which
+        // runs when the stage before it completes. The same calls made through the
         // CompletionStage interface name that interface in the bytecode, so it is covered too.
-        stubs.onClass("java/util/concurrent/CompletableFuture", ThreadStubs::completableFuture);
-        stubs.onClass("java/util/concurrent/CompletionStage", ThreadStubs::completableFuture);
+        int[] workers = {0};
+        Stub futures = ctx -> completableFuture(ctx, threads, workers);
+        stubs.onClass("java/util/concurrent/CompletableFuture", futures);
+        stubs.onClass("java/util/concurrent/CompletionStage", futures);
         // Waiting on a JDK future (CompletableFuture, FutureTask) would park the carrier for real.
         stubs.on("java/util/concurrent/Future", "get", ThreadStubs::awaitHostFuture);
     }
@@ -531,40 +535,64 @@ final class ThreadStubs {
         return ctx.proceed();
     }
 
-    private static Object completableFuture(CallContext ctx) throws Exception {
-        if (ctx.name.equals("runAsync") || ctx.name.equals("supplyAsync")) {
-            try {
-                if (ctx.name.equals("runAsync")) {
-                    ((Runnable) ctx.arg(0)).run();
-                    return CompletableFuture.completedFuture(null);
-                }
-                return CompletableFuture.completedFuture(((Supplier<?>) ctx.arg(0)).get());
-            } catch (RuntimeException | Error thrown) {
-                // On a real JVM the task's exception does not reach the caller: it completes
-                // the future, wrapped the way the asynchronous machinery wraps it. That holds
-                // for any Throwable the task throws, errors included: a class initialiser that
-                // failed (ExceptionInInitializerError, NoClassDefFoundError) must not take the
-                // caller down. A guest exception arrives either still wrapped or, after crossing
-                // a JDK functional interface, as the bare exception. The emulator's own errors
-                // (an EmulationAbort ending the run, a failure of its own) are not the task's
-                // and keep going.
-                if (thrown instanceof Error && (thrown instanceof dev.javabyte.vm.EmulationAbort || !ctx.vm.isGuestOrigin(thrown))) {
-                    throw thrown;
-                }
-                Throwable cause = thrown instanceof dev.javabyte.vm.GuestThrow guest && guest.value instanceof Throwable inner
-                        ? inner : thrown;
-                return CompletableFuture.failedFuture(new java.util.concurrent.CompletionException(cause));
+    private static Object completableFuture(CallContext ctx, GuestThreads threads, int[] workers) throws Exception {
+        VirtualMachine vm = ctx.vm;
+        boolean supply = ctx.name.equals("supplyAsync") || ctx.name.equals("completeAsync");
+        if (supply || ctx.name.equals("runAsync")) {
+            // The task becomes a guest thread of its own and the caller goes on with a future
+            // that is not complete yet, as on a real JVM: a task that waits for something the
+            // caller does next (a latch, a queue filled afterwards) must not hold the caller.
+            Object task = ctx.arg(0);
+            if (task == null) {
+                throw ctx.raise(new NullPointerException());
             }
+            @SuppressWarnings("unchecked")
+            CompletableFuture<Object> future = ctx.name.equals("completeAsync")
+                    ? (CompletableFuture<Object>) ctx.receiver : new CompletableFuture<>();
+            Runnable body = () -> runAsyncTask(vm, future, task, supply);
+            if (ctx.argCount() == 2) {
+                if (ctx.arg(1) == null) {
+                    throw ctx.raise(new NullPointerException());
+                }
+                SimExecutor.hand(vm, ctx.arg(1), body);
+            } else {
+                // The common pool's workers are daemon threads with this name.
+                Thread worker = new Thread("ForkJoinPool.commonPool-worker-" + ++workers[0]);
+                threads.setDaemon(worker, true);
+                vm.scheduler.submit("async:" + ctx.name, worker, body);
+            }
+            return future;
         }
-        if (ctx.name.equals("delayedExecutor") || ctx.name.equals("defaultExecutor")) {
+        if (ctx.name.equals("delayedExecutor")) {
+            return new SimExecutor(TimeUnit.NANOSECONDS.toMillis(nanos(ctx, 0)), ctx.argCount() == 3 ? ctx.arg(2) : null);
+        }
+        if (ctx.name.equals("defaultExecutor")) {
             return new SimExecutor();
         }
         if (ctx.name.equals("get") || ctx.name.equals("join")) {
             return awaitHostFuture(ctx);
         }
-        if (ctx.name.equals("orTimeout") || ctx.name.equals("completeOnTimeout")) {
-            // These arm a timer on a JDK background thread. Virtual time never reaches a real
-            // deadline, so leaving the future untouched is the faithful answer.
+        if ((ctx.name.equals("orTimeout") || ctx.name.equals("completeOnTimeout")) && ctx.receiver instanceof CompletableFuture<?> waited) {
+            // A real JVM arms a timer on a background thread. Here a guest thread waits out
+            // the time on the virtual clock, or less if the future completes first.
+            boolean fail = ctx.name.equals("orTimeout");
+            long timeout = nanos(ctx, fail ? 0 : 1);
+            Object fallback = fail ? null : ctx.arg(0);
+            if (!waited.isDone()) {
+                @SuppressWarnings("unchecked")
+                CompletableFuture<Object> future = (CompletableFuture<Object>) waited;
+                Thread timer = new Thread("CompletableFutureDelayScheduler");
+                threads.setDaemon(timer, true);
+                vm.scheduler.submit("async:" + ctx.name, timer, () -> {
+                    if (!vm.scheduler.awaitForNanos(future::isDone, timeout, "CompletableFuture." + ctx.name)) {
+                        if (fail) {
+                            future.completeExceptionally(new TimeoutException());
+                        } else {
+                            future.complete(fallback);
+                        }
+                    }
+                });
+            }
             return ctx.receiver;
         }
         if (ctx.name.endsWith("Async") && ctx.receiver != null) {
@@ -579,6 +607,33 @@ final class ThreadStubs {
             return ctx.proceedAs(name, desc, args);
         }
         return ctx.proceed();
+    }
+
+    /** Runs the task of {@code supplyAsync}, {@code runAsync} or {@code completeAsync} and completes its future. */
+    private static void runAsyncTask(VirtualMachine vm, CompletableFuture<Object> future, Object task, boolean supply) {
+        try {
+            if (supply) {
+                future.complete(((Supplier<?>) task).get());
+            } else {
+                ((Runnable) task).run();
+                future.complete(null);
+            }
+        } catch (RuntimeException | Error thrown) {
+            // On a real JVM the task's exception does not end its thread: it completes the
+            // future, wrapped the way the asynchronous machinery wraps it. That holds for any
+            // Throwable the task throws, errors included: a class initialiser that failed
+            // (ExceptionInInitializerError, NoClassDefFoundError) must not take anything else
+            // down. A guest exception arrives either still wrapped or, after crossing a JDK
+            // functional interface, as the bare exception. The emulator's own errors (an
+            // EmulationAbort ending the run, a failure of its own) are not the task's and
+            // keep going.
+            if (thrown instanceof Error && (thrown instanceof dev.javabyte.vm.EmulationAbort || !vm.isGuestOrigin(thrown))) {
+                throw thrown;
+            }
+            Throwable cause = thrown instanceof dev.javabyte.vm.GuestThrow guest && guest.value instanceof Throwable inner
+                    ? inner : thrown;
+            future.completeExceptionally(new java.util.concurrent.CompletionException(cause));
+        }
     }
 
     /**

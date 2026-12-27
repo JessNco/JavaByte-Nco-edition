@@ -27,8 +27,35 @@ public final class SimExecutor extends ScheduledThreadPoolExecutor {
     /** The tasks given to this executor that may still be waiting or running. */
     private final List<SimFuture<?>> tasks = new ArrayList<>();
 
+    /** For {@code CompletableFuture.delayedExecutor}: how long each task waits before it starts. */
+    private final long delayMillis;
+    /** For {@code delayedExecutor(delay, unit, executor)}: the executor a task goes to once its delay is over, or null. */
+    private final Object after;
+
     public SimExecutor() {
+        this(0, null);
+    }
+
+    /**
+     * An executor that starts each task given to {@code execute} only after a delay of virtual
+     * time, and then on {@code after} if that is not null.
+     */
+    public SimExecutor(long delayMillis, Object after) {
         super(0);
+        this.delayMillis = Math.max(0, delayMillis);
+        this.after = after;
+    }
+
+    /**
+     * Gives a task to an executor of any kind: one of the emulator's own directly, the
+     * sample's own through the interpreter. Either way the task runs on the emulator thread.
+     */
+    public static void hand(VirtualMachine vm, Object executor, Runnable task) {
+        if (executor instanceof SimExecutor own) {
+            own.execute(task);
+        } else {
+            vm.router.invokeVirtual("java/util/concurrent/Executor", "execute", "(Ljava/lang/Runnable;)V", executor, new Object[] {task});
+        }
     }
 
     private <V> SimFuture<V> enqueue(Callable<V> task, String kind) {
@@ -61,7 +88,17 @@ public final class SimExecutor extends ScheduledThreadPoolExecutor {
         return future;
     }
 
-    @Override public void execute(Runnable command) { enqueue(Executors.callable(command), "execute"); }
+    @Override
+    public void execute(Runnable command) {
+        if (delayMillis == 0 && after == null) {
+            enqueue(Executors.callable(command), "execute");
+            return;
+        }
+        VirtualMachine vm = VirtualMachine.current();
+        Runnable then = after == null || vm == null ? command : () -> hand(vm, after, command);
+        enqueue(Executors.callable(then), "execute", delayMillis);
+    }
+
     @Override public Future<?> submit(Runnable task) { return enqueue(Executors.callable(task), "submit"); }
     @Override public <T> Future<T> submit(Runnable task, T result) { return enqueue(Executors.callable(task, result), "submit"); }
     @Override public <T> Future<T> submit(Callable<T> task) { return enqueue(task, "submit"); }

@@ -145,6 +145,9 @@ public final class HostBridge {
             Class<?> shell = vm.shells.shellFor(guest);
             return shell != null ? shell : value;
         }
+        if (parameterType == java.lang.invoke.MethodType.class && value instanceof dev.javabyte.model.Mirrors.MethodTypeMirror type) {
+            return type.erased(); // JDK code works with the erased type, as it does for every handle
+        }
         return Values.toHost(value, parameterType);
     }
 

@@ -1,15 +1,28 @@
 package dev.javabyte.stubs;
 
 import dev.javabyte.env.SimSecureRandom;
+import dev.javabyte.host.CallContext;
 import dev.javabyte.host.StubRegistry;
 import dev.javabyte.vm.VirtualMachine;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
+import java.util.SplittableRandom;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BiConsumer;
+import java.util.random.RandomGeneratorFactory;
+import javax.crypto.KeyGenerator;
 
 /**
  * Makes the sample's random numbers repeatable.
@@ -25,8 +38,15 @@ import java.util.function.BiConsumer;
  * common). The same holds for a {@code SHA1PRNG} the sample seeds before drawing from it,
  * the "key from a password" idiom: it gives the bytes a real JVM gives.
  *
- * <p>Not covered: randomness the JDK draws internally, such as a {@code KeyGenerator} or a
- * cipher choosing its own IV without being given a random source.
+ * <p>Randomness the JDK draws for itself is covered too: a {@code KeyGenerator},
+ * {@code KeyPairGenerator}, {@code Cipher}, {@code Signature} or {@code KeyAgreement} that
+ * the sample gives no random source is given the machine's own ({@link #jdkRandom}), so
+ * generated keys, IVs, padding and signature nonces repeat as well. So do
+ * {@code Collections.shuffle(list)}, {@code new SplittableRandom()} and the default
+ * {@code RandomGenerator}s.
+ *
+ * <p>Not covered: the iteration order of {@code Set.of} and {@code Map.of}, which follows a
+ * salt the analysis JVM picks when it starts.
  */
 final class RandomStubs {
 
@@ -80,6 +100,139 @@ final class RandomStubs {
         });
 
         installThreadLocalRandom(stubs, new Random(master.nextLong()));
+        // Seeded apart from the master generator, so that what the sample's own sources give
+        // does not depend on how many engines the JDK was left to seed.
+        installJdkInternal(vm, new Random(seed ^ 0x9E3779B97F4A7C15L));
+    }
+
+    /**
+     * The random source for an engine the sample gave none, or null when the analyst asked for
+     * real entropy. One generator serves them all: guest code runs in a fixed order, so the
+     * order in which the engines draw from it is fixed too.
+     */
+    static SecureRandom jdkRandom(VirtualMachine vm) {
+        return JDK_RANDOM.get(vm);
+    }
+
+    /** Keyed weakly by machine: a run's generator goes when its machine does. */
+    private static final Map<VirtualMachine, SecureRandom> JDK_RANDOM = Collections.synchronizedMap(new WeakHashMap<>());
+
+    /**
+     * Performs the call the stub stands for with the machine's random source: the overload of
+     * the same method that takes a {@code SecureRandom} last. A call that already names one
+     * goes through unchanged, unless it names null, which the JDK reads as "use your own".
+     */
+    static Object proceedSeeded(CallContext ctx) {
+        SecureRandom random = jdkRandom(ctx.vm);
+        if (random == null) {
+            return ctx.proceed();
+        }
+        if (ctx.desc.contains(RANDOM_PARAMETER)) {
+            if (ctx.argCount() > 0 && ctx.arg(ctx.argCount() - 1) == null && ctx.desc.contains(RANDOM_PARAMETER + ")")) {
+                Object[] args = ctx.args.clone();
+                args[args.length - 1] = random;
+                return ctx.proceedWith(args);
+            }
+            return ctx.proceed();
+        }
+        Object[] args = Arrays.copyOf(ctx.args, ctx.args.length + 1);
+        args[args.length - 1] = random;
+        return ctx.proceedAs(ctx.name, ctx.desc.replace(")", RANDOM_PARAMETER + ")"), args);
+    }
+
+    private static final String RANDOM_PARAMETER = "Ljava/security/SecureRandom;";
+
+    /** The stubs for randomness that JDK code draws without the sample creating a generator. */
+    private static void installJdkInternal(VirtualMachine vm, Random seeds) {
+        StubRegistry stubs = vm.stubs;
+        SecureRandom random = new SimSecureRandom(seeds.nextLong());
+        JDK_RANDOM.put(vm, random);
+        // Cipher.init is seeded from its own stub in CryptoObservers.
+
+        // Engines that were initialised, by identity: one that was not must be before it is used.
+        Set<Object> ready = Collections.newSetFromMap(new IdentityHashMap<>());
+        int advertised = advertisedJava(vm);
+
+        stubs.on("javax/crypto/KeyGenerator", "init", ctx -> {
+            ready.add(ctx.receiver);
+            return proceedSeeded(ctx);
+        });
+        stubs.on("javax/crypto/KeyGenerator", "generateKey", ctx -> {
+            if (ctx.receiver instanceof KeyGenerator generator && ready.add(generator)) {
+                // The size a JVM of the advertised version gives: AES keys were 128 bits by
+                // default until Java 19, whatever the analysis JVM's own default is.
+                if (generator.getAlgorithm().equalsIgnoreCase("AES") && advertised < 19) {
+                    ctx.proceedAs("init", "(ILjava/security/SecureRandom;)V", new Object[] {128, random});
+                } else {
+                    ctx.proceedAs("init", "(Ljava/security/SecureRandom;)V", new Object[] {random});
+                }
+            }
+            return ctx.proceed();
+        });
+
+        stubs.on("java/security/KeyPairGenerator", "initialize", ctx -> {
+            ready.add(ctx.receiver);
+            return proceedSeeded(ctx);
+        });
+        for (String generate : new String[] {"generateKeyPair", "genKeyPair"}) {
+            stubs.on("java/security/KeyPairGenerator", generate, ctx -> {
+                if (ctx.receiver instanceof KeyPairGenerator generator && !ready.contains(generator)) {
+                    Integer bits = defaultKeyPairBits(generator.getAlgorithm(), advertised);
+                    if (bits != null) {
+                        ready.add(generator);
+                        ctx.proceedAs("initialize", "(ILjava/security/SecureRandom;)V", new Object[] {bits, random});
+                    }
+                }
+                return ctx.proceed();
+            });
+        }
+
+        stubs.on("java/security/Signature", "initSign", RandomStubs::proceedSeeded);
+        stubs.on("javax/crypto/KeyAgreement", "init", RandomStubs::proceedSeeded);
+
+        stubs.on("java/util/Collections", "shuffle", "(Ljava/util/List;)V", ctx -> ctx.proceedAs("shuffle",
+                "(Ljava/util/List;Ljava/util/Random;)V", new Object[] {ctx.arg(0), new Random(seeds.nextLong())}));
+        stubs.on("java/util/SplittableRandom", "<init>", "()V", ctx -> new SplittableRandom(seeds.nextLong()));
+        stubs.on("java/util/random/RandomGenerator", "getDefault", ctx -> RandomGeneratorFactory.getDefault().create(seeds.nextLong()));
+        stubs.on("java/util/random/RandomGenerator", "of", ctx -> {
+            try {
+                return RandomGeneratorFactory.of(ctx.stringArg(0)).create(seeds.nextLong());
+            } catch (RuntimeException unknownOrUnseedable) {
+                return ctx.proceed(); // the JDK's own answer, which for an unknown name is its exception
+            }
+        });
+        stubs.on("java/util/random/RandomGeneratorFactory", "create", "()Ljava/util/random/RandomGenerator;", ctx -> {
+            try {
+                return ((RandomGeneratorFactory<?>) ctx.receiver).create(seeds.nextLong());
+            } catch (RuntimeException unseedable) {
+                return ctx.proceed();
+            }
+        });
+    }
+
+    /** The major version of the Java the simulated machine claims to run: 8 for "1.8". */
+    private static int advertisedJava(VirtualMachine vm) {
+        String version = vm.env.properties.getProperty("java.specification.version", "1.8");
+        try {
+            return Integer.parseInt(version.startsWith("1.") ? version.substring(2) : version);
+        } catch (NumberFormatException odd) {
+            return 8;
+        }
+    }
+
+    /**
+     * The key size a {@code KeyPairGenerator} uses when the sample never calls
+     * {@code initialize}, or null for an algorithm not listed, which then keeps the JDK's own
+     * random source. Elliptic-curve keys were 256 bits by default until Java 19.
+     */
+    private static Integer defaultKeyPairBits(String algorithm, int advertised) {
+        return switch (algorithm.toUpperCase(Locale.ROOT)) {
+            case "RSA", "RSASSA-PSS", "DSA", "DH", "DIFFIEHELLMAN" -> 2048;
+            case "EC" -> advertised < 19 ? 256 : 384;
+            case "XDH", "X25519", "EDDSA", "ED25519" -> 255;
+            case "X448", "ED448" -> 448;
+            default -> null;
+        };
     }
 
     /** Records each seed the sample gives a generator: it is often a password a key is then drawn from. */

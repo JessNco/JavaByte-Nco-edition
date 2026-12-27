@@ -99,7 +99,7 @@ The names, paths and addresses in a `try` are the sample's. A `try` only ever co
 | Path | Meaning |
 | --- | --- |
 | `schemaVersion` | Version of this layout; it changes only if a field is removed, renamed or redefined |
-| `runs[]` | One entry per entry point and per batch of queued tasks: `entry`, `outcome`, `detail`, `instructions` |
+| `runs[]` | One entry per entry point and per batch of queued tasks: `entry`, `outcome`, `detail`, `instructions`. For `uncaught-exception`, `detail` is the exception and its causes, each with its own top frames; the last one is where to look |
 | `summary.processes` | Command lines the sample tried to launch |
 | `summary.httpRequests`, `summary.connections`, `summary.dnsLookups` | Network indicators |
 | `summary.filesWritten` | Virtual paths written; bytes are under `dropped/` |
@@ -250,7 +250,8 @@ Useful single events:
   missing (`gap.missing-class`) or that policy does not allow. It was answered with zero, null
   or another placeholder; an array result is never null, and holds one placeholder element
   when the element's class is missing too (a missing enum's `values()`), so a loop over it
-  runs once; a `List`, `Map`, `Iterator` or `Optional` result is empty. In the sample's own
+  runs once; a `List`, `Map`, `Iterator` or `Optional` result is empty; an NIO
+  buffer is a zeroed one of the size the call's last `int` names (`MemoryUtil.memAlloc(n)`). In the sample's own
   output a placeholder prints as `pkg.Type@hash`. Every constant of a missing enum is ordinal 0, so which branch of a `switch` runs
   is the emulator's choice. The class literal of a missing class is a class object with the
   right name and no members.

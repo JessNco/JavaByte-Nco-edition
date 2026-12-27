@@ -587,7 +587,7 @@ public final class Emulator {
         } catch (GuestThrow thrown) {
             // An uncaught exception ends that thread of execution on a real JVM too.
             report.addRun(label, "uncaught-exception",
-                    vm.types.nameOf(thrown.value) + ": " + Scheduler.messageOf(thrown) + traceOf(thrown), vm.instructionCount() - before);
+                    vm.types.nameOf(thrown.value) + ": " + Scheduler.messageOf(thrown) + traceOf(vm, thrown), vm.instructionCount() - before);
             vm.reportFailed(label, thrown.value);
             return dispatchUncaught(vm, report, label, thrown.value);
         } catch (EmulationAbort abort) {
@@ -629,23 +629,42 @@ public final class Emulator {
         }
     }
 
-    /** The top guest frames and the cause chain; reflection usually hides the real failure in a cause. */
-    private static String traceOf(GuestThrow thrown) {
+    /**
+     * The top guest frames and the cause chain, each cause with its own frames: reflection and
+     * failed class initialisers hide the real failure in a cause, and where that was thrown is
+     * what tells an analyst where to look.
+     */
+    private static String traceOf(VirtualMachine vm, GuestThrow thrown) {
         if (!(thrown.value instanceof Throwable throwable)) {
             return "";
         }
         StringBuilder text = new StringBuilder();
-        StackTraceElement[] trace = throwable.getStackTrace();
-        for (int i = 0; i < Math.min(trace.length, 8); i++) {
-            text.append("\n    at ").append(trace[i]);
-        }
-        Throwable cause = throwable.getCause();
-        for (int depth = 0; cause != null && depth < 5; depth++, cause = cause.getCause()) {
+        appendFrames(text, throwable.getStackTrace(), new StackTraceElement[0]);
+        Throwable above = throwable;
+        for (int depth = 0; depth < 5; depth++) {
+            Throwable failure = vm.initialisationFailure(above);
+            Throwable cause = failure != null ? failure : above.getCause();
+            if (cause == null) {
+                break;
+            }
             // getClass().getName() and getMessage() run guest code only for guest exception
             // classes, which is acceptable here: execution has already ended.
             text.append("\n  caused by ").append(cause.getClass().getName()).append(": ").append(cause.getMessage());
+            appendFrames(text, cause.getStackTrace(), above.getStackTrace());
+            above = cause;
         }
         return text.toString();
+    }
+
+    /** Up to eight frames of a trace, without the ones at its end that the exception above it already has. */
+    private static void appendFrames(StringBuilder text, StackTraceElement[] trace, StackTraceElement[] above) {
+        int own = trace.length;
+        for (int i = above.length; own > 0 && i > 0 && trace[own - 1].equals(above[i - 1]); i--) {
+            own--;
+        }
+        for (int i = 0; i < Math.min(own, 8); i++) {
+            text.append("\n    at ").append(trace[i]);
+        }
     }
 
     /** Names of classes declaring {@code public static void main(String[])}, to help pick an entry point. */

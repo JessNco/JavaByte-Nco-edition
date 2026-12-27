@@ -1,0 +1,20 @@
+description: A mod that copies a font into a buffer from a missing native-memory library (as LWJGL's MemoryUtil.memAlloc gives) gets a zeroed buffer of the size it asked for instead of null, and reaches its payload. A call that names no size, or an impossible one, still gets null, so a loop that reads buffers until there are no more ends.
+techniques: [missing-class, phantom]
+fixture: dev.javabyte.guest.sim.FontLoader
+stages:
+  - name: run
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^font: 300 42 true$'
+        - '^aligned: 40$'
+        - '^numbers: 7 0\.5 4$'
+        - '^huge: null, negative: null$'
+        - '^pieces: 0$'
+      events:
+        - {category: gap, action: missing-class, where: {class: 'AbsentMemory$'}, max: 1, because: 'the library is still reported as missing'}
+        - {category: policy, action: phantom-call, where: {method: 'AbsentMemory\.allocate\(', arguments: '300'}, because: 'the made-up buffer is still reported as an answer of a placeholder'}
+        - {category: process, action: exec, where: {command: 'payload-after-font\.exe'}, because: 'the sample gets past the font to its payload'}
+      absent:
+        - {category: policy, action: blocked}
+      forbidOutcomes: [uncaught-exception]

@@ -44,6 +44,10 @@ public final class GuestClass implements java.lang.reflect.Type {
     public InitState initState = InitState.UNINITIALISED;
     /** The guest thread running the static initialiser, while {@link #initState} is IN_PROGRESS. */
     public Object initialisingThread;
+    /** What initialisation failed with, while {@link #initState} is FAILED: the sample's own exception, not a wrapper. */
+    public Throwable initFailure;
+    /** What a later use of the class gives as the cause of its error on Java 17 and later: one object for all uses. */
+    public Throwable initFailureCause;
 
     private final Map<String, GuestMethod> methods = new LinkedHashMap<>();
     private final Map<String, GuestMethod> virtualCache = new HashMap<>();

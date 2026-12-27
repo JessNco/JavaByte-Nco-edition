@@ -56,6 +56,20 @@ class DifferentialTest {
         assertEquals("alpha payload", expected.get(0), "fixture self-check");
     }
 
+    /**
+     * Method handle lookups pick the overload whose types are those asked for, also where the
+     * overloads differ only in the sample's own classes, and a lookup of a method that is
+     * not there fails.
+     */
+    @Test
+    void methodHandleLookupsAmongOverloadsMatchRealJvm() throws Exception {
+        List<String> expected = Fixtures.realOutput(dev.javabyte.guest.HandleOverloads.class);
+        Report report = Fixtures.run(Fixtures.config(Fixtures.jar(temp, Map.of(), dev.javabyte.guest.HandleOverloads.class)));
+        assertEquals(String.join("\n", expected), String.join("\n", Fixtures.stdout(report)), Fixtures.outcomes(report));
+        assertEquals(List.of(), report.events().byCategory("gap"), "no emulation gaps expected");
+        assertEquals("B ovB", expected.get(1), "fixture self-check");
+    }
+
     /** Reflection, method handles, dynamic proxies and executors: the tools obfuscators hide calls behind. */
     @Test
     void reflectionHandlesProxiesAndExecutorsMatchRealJvm() throws Exception {

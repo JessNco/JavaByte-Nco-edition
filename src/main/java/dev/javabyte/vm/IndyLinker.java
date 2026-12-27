@@ -145,7 +145,7 @@ public final class IndyLinker {
      */
     private Linked linkGuestBootstrap(GuestMethod caller, InvokeDynamicInsnNode indy) {
         Handle bootstrap = indy.bsm;
-        Object[] finalArgs = bootstrapArguments(caller, bootstrap, methodType(indy.desc), indy.name, indy.bsmArgs);
+        Object[] finalArgs = bootstrapArguments(caller, bootstrap, guestMethodType(indy.desc), indy.name, indy.bsmArgs);
         Object site = vm.router.invokeStatic(bootstrap.getOwner(), bootstrap.getName(), bootstrap.getDesc(), finalArgs);
         vm.events.addOnce(caller.id + indy.name + indy.desc + System.identityHashCode(indy), "reflect", "indy-linked",
                 "bootstrap", bootstrap.getOwner() + '.' + bootstrap.getName(), "site", indy.name + indy.desc);
@@ -604,7 +604,7 @@ public final class IndyLinker {
     Object loadConstant(GuestMethod caller, Object constant) {
         if (constant instanceof Type type) {
             if (type.getSort() == Type.METHOD) {
-                return methodType(type.getDescriptor());
+                return guestMethodType(type.getDescriptor());
             }
             Object mirror = vm.types.classMirror(type);
             if (type.getSort() == Type.ARRAY && type.getElementType().getSort() == Type.OBJECT
@@ -640,6 +640,43 @@ public final class IndyLinker {
             parameters[i] = erase(parameterTypes[i]);
         }
         return MethodType.methodType(erase(Type.getReturnType(descriptor)), parameters);
+    }
+
+    /**
+     * The method type guest code is given for a descriptor: the real, erased one, or, when the
+     * descriptor names an interpreted class, a mirror that also keeps the exact descriptor, so
+     * that a lookup with it finds the overload it names.
+     */
+    public Object guestMethodType(String descriptor) {
+        MethodType erased = methodType(descriptor);
+        Type[] parameters = Type.getArgumentTypes(descriptor);
+        Type returns = Type.getReturnType(descriptor);
+        boolean interpreted = isInterpreted(returns);
+        StringBuilder text = new StringBuilder("(");
+        for (Type type : parameters) {
+            interpreted |= isInterpreted(type);
+            text.append(text.length() > 1 ? "," : "").append(simpleName(type));
+        }
+        return interpreted ? new Mirrors.MethodTypeMirror(descriptor, erased, text.append(')').append(simpleName(returns)).toString()) : erased;
+    }
+
+    /** A type as {@code MethodType.toString} names it: the simple name of its class. */
+    private String simpleName(Type type) {
+        if (type.getSort() == Type.ARRAY) {
+            return simpleName(type.getElementType()) + "[]".repeat(type.getDimensions());
+        }
+        Object mirror = vm.types.typeMirror(type);
+        return mirror instanceof GuestClass guest ? guest.simpleName() : ((Class<?>) mirror).getSimpleName();
+    }
+
+    private boolean isInterpreted(Type type) {
+        Type element = type.getSort() == Type.ARRAY ? type.getElementType() : type;
+        return element.getSort() == Type.OBJECT && vm.classes.find(element.getInternalName()) != null;
+    }
+
+    /** The descriptor of a type as a real method type shows it: an interpreted class as {@code Object}. */
+    public String erasedTypeDescriptor(Type type) {
+        return Type.getDescriptor(erase(type));
     }
 
     private Class<?> erase(Type type) {

@@ -1,0 +1,22 @@
+description: 'Keys, key pairs, IVs, padding and signatures the JDK makes without being given a random source come from environment.randomSeed, and a default AES key has the size the advertised Java 8 gives.'
+techniques: [session-key-generation, ransomware-key, repeatable-run]
+fixture: dev.javabyte.guest.sim.HiddenDice
+stages:
+  - name: run
+    config:
+      environment: {randomSeed: 7}
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^aes default [0-9a-f]{32}$'
+        - '^aes 256 [0-9a-f]{64}$'
+        - '^hmac [0-9a-f]+$'
+        - '^rsa 30819f[0-9a-f]+$'
+        - '^ec 3059[0-9a-f]+$'
+        - '^iv [0-9a-f]{32}$'
+        - '^padded [0-9a-f]{256}$'
+        - '^signed 30[0-9a-f]+$'
+        - '^agreed [0-9a-f]{64}$'
+        - '^shuffle \[\d(, \d){7}\]$'
+        - '^splittable -?\d+$'
+      maxGaps: 0

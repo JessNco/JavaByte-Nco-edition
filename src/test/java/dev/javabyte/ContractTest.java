@@ -13,6 +13,7 @@ import dev.javabyte.config.EmulatorConfig;
 import dev.javabyte.guest.Basics;
 import dev.javabyte.guest.Concurrency;
 import dev.javabyte.guest.sim.Dice;
+import dev.javabyte.guest.sim.HiddenDice;
 import dev.javabyte.guest.sim.HttpRat;
 import dev.javabyte.guest.sim.Limits;
 import dev.javabyte.report.Event;
@@ -357,11 +358,12 @@ class ContractTest {
      * Two runs of the same sample with the same config must give the same report. Analysts
      * compare runs to see the effect of a config change; noise between identical runs would
      * make that impossible. The fixtures cover hash ordering, network traffic, several threads
-     * and, in {@link Dice}, every source of randomness and time.
+     * and, in {@link Dice} and {@link HiddenDice}, every source of randomness and time, including
+     * what the JDK draws for itself.
      */
     @Test
     void identicalRunsGiveIdenticalReports() throws IOException {
-        for (Class<?> fixture : List.of(Basics.class, Concurrency.class, HttpRat.class, Dice.class)) {
+        for (Class<?> fixture : List.of(Basics.class, Concurrency.class, HttpRat.class, Dice.class, HiddenDice.class)) {
             Path jar = Fixtures.jar(Files.createTempDirectory(temp, "det"), Map.of(), fixture);
             Report first = Fixtures.run(repeatable(jar, 7L));
             Thread.onSpinWait();

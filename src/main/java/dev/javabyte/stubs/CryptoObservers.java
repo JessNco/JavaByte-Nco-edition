@@ -83,7 +83,9 @@ final class CryptoObservers {
      */
     private static Object recordInit(CallContext ctx, Plaintexts plaintexts) {
         VirtualMachine vm = ctx.vm;
-        Object result = ctx.proceed();
+        // With the machine's random source where the sample names none, so that an IV or
+        // padding the cipher makes up is the same in every run.
+        Object result = RandomStubs.proceedSeeded(ctx);
         Cipher cipher = (Cipher) ctx.receiver;
         String key = ctx.argCount() > 1 && ctx.arg(1) instanceof Key k && k.getEncoded() != null
                 ? HexFormat.of().formatHex(k.getEncoded()) : null;

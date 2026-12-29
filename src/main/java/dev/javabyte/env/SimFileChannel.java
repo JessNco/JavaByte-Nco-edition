@@ -64,7 +64,7 @@ public final class SimFileChannel extends FileChannel {
     /** The bytes of a file opened through {@link #open}; {@link #commit} reports them. */
     private static final class OwnedFile implements Storage, VirtualFileSystem.OpenWriter {
         private final VirtualFileSystem fs;
-        private final String path;
+        private String path;
         private final boolean writable;
         private byte[] data;
         private boolean dirty;
@@ -89,6 +89,11 @@ public final class SimFileChannel extends FileChannel {
             data = bytes;
             dirty = true;
             unsynced = true;
+        }
+
+        @Override
+        public void moved(String newPath) {
+            path = newPath;
         }
 
         @Override

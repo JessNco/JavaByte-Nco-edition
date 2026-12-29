@@ -11,7 +11,7 @@ import java.util.Arrays;
 public final class SimRandomAccessFile implements StandIn, VirtualFileSystem.OpenWriter {
 
     private final VirtualFileSystem fs;
-    private final String path;
+    private String path;
     private byte[] data;
     private int position;
     private boolean dirty;
@@ -34,6 +34,11 @@ public final class SimRandomAccessFile implements StandIn, VirtualFileSystem.Ope
             // A file this call created is reported even if nothing is ever written to it.
             dirty = fs.opened(path, this, false);
         }
+    }
+
+    @Override
+    public void moved(String newPath) {
+        path = newPath;
     }
 
     @Override

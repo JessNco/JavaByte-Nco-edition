@@ -15,7 +15,7 @@ import java.nio.channels.FileChannel;
 public final class SimFileOutputStream extends FileOutputStream implements VirtualFileSystem.OpenWriter {
 
     private final VirtualFileSystem fs;
-    private final String path;
+    private String path;
     private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
     private boolean dirty = true; // creating the stream creates the file, even if nothing is written
     /** True while the disk does not yet show what the buffer holds. */
@@ -34,6 +34,11 @@ public final class SimFileOutputStream extends FileOutputStream implements Virtu
             buffer.writeBytes(existing);
         }
         fs.opened(path, this, !append);
+    }
+
+    @Override
+    public void moved(String newPath) {
+        path = newPath;
     }
 
     @Override

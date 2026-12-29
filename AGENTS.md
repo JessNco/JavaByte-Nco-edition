@@ -233,7 +233,14 @@ Useful single events:
 - With the native bridge: `native.api` (Windows API calls made by native code),
   `native.register-natives` (methods bound at load time), `native.jni-call` (Java called from
   native code).
-- `process.exec`: `command`, `argv`, `directory`, `pid`, `matchedRule`. `matchedRule` is the
+- `process.exec`: `command`, `argv`, `directory`, `pid`, `matchedRule`, and what the sample
+  set up for the child when it did: `environment` (variables it added or changed on a
+  `ProcessBuilder`, name to value), `environmentRemoved` (names it removed), `envp` (the
+  whole environment given to `Runtime.exec`, as written), and `stdin`, `stdout`, `stderr` when
+  redirected (a file's path, `append:` and a path, `inherit`, or `stdout` for an error stream
+  merged into the output). Output sent to a file is written to the virtual disk
+  (`file.write`) and the sample reads nothing from the process; an input file's content
+  appears as `process.stdin`. `matchedRule` is the
   pattern of the `processes` rule used, `built-in:<program>` when a common system command
   (whoami, tasklist, systeminfo, `reg query` of the machine GUID and others) was answered from
   the simulated machine (`built-in:chcp&whoami` for a chain, `built-in:tasklist|find` for a
@@ -242,6 +249,15 @@ Useful single events:
 - `process.stdin`: `command`, `size`, `preview`, `file` (under `processes/`): what the sample
   wrote to a launched process's standard input, often the real commands sent to a shell.
 - `file.rename`: `from`, `to`, and `entriesMoved` when a directory with contents was renamed.
+- `file.write`: one per file, made when the sample closes it, or at the end of the run for a
+  file it never closed, with the final content. The file is on the virtual disk from the
+  moment it is opened, so a sample that starts or reads back a file it is still writing
+  finds it, and that `process.exec` or `file.read` can come before the `file.write`.
+- `file.attribute`: `path`, `attribute`, `value`. The sample changed an attribute, and later
+  questions about the file answer accordingly: `dos:hidden`, `dos:readonly` (also
+  `File.setReadOnly`; opening the file for writing then fails), `dos:system`, `dos:archive`,
+  `lastModifiedTime`, `lastAccessTime`, `creationTime` (back-dating), `posix:permissions`,
+  `posix:group`, `owner:owner`.
 - `net.dns-reverse`: `address`, `result`. A reverse lookup (`getCanonicalHostName`), answered
   by the simulation.
 - `crypto.provider-change`: `provider`, `operation`, `key`. The sample tried to change a

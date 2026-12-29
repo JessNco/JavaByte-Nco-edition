@@ -87,6 +87,9 @@ public final class VirtualFileSystem {
 
         /** Stores the content with its {@code file.write} event, unless that is already done. */
         void commit();
+
+        /** The file was renamed while open: what is written from now on belongs under the new path. */
+        void moved(String newPath);
     }
 
     /** Every writer still open, in the order they were opened. */
@@ -465,6 +468,7 @@ public final class VirtualFileSystem {
             }
         }
         nodes.remove(fromKey);
+        follow(fromKey, absolute(to));
         Node moved = new Node(absolute(to), source.directory, source.data, now);
         moved.touchedByGuest = true;
         moved.keepAttributesOf(source);
@@ -478,6 +482,7 @@ public final class VirtualFileSystem {
             relocated.touchedByGuest = true;
             relocated.keepAttributesOf(child);
             nodes.remove(entry.getKey());
+            follow(entry.getKey(), relocated.path);
             nodes.put(key(relocated.path), relocated);
         }
         events.add("file", "rename", "from", source.path, "to", moved.path,
@@ -531,6 +536,15 @@ public final class VirtualFileSystem {
         openWriters.add(writer);
         writersByKey.computeIfAbsent(key, k -> new ArrayList<>()).add(writer);
         return created;
+    }
+
+    /** Takes the writers open on a file along when it is renamed, as an open handle follows its file. */
+    private void follow(String fromKey, String newPath) {
+        List<OpenWriter> writers = writersByKey.remove(fromKey);
+        if (writers != null) {
+            writers.forEach(writer -> writer.moved(newPath));
+            writersByKey.computeIfAbsent(key(newPath), k -> new ArrayList<>()).addAll(writers);
+        }
     }
 
     /** Forgets a writer the guest closed; the caller commits it. */

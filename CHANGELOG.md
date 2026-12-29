@@ -174,6 +174,30 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- A file exists while it is still open (docs/GAPS.md 16). A file opened for writing through
+  `FileOutputStream`, `FileWriter`, `RandomAccessFile`, `Files.newOutputStream` or a file
+  channel is on the virtual disk from the open and shows what has been written so far, flushed
+  or not, so a dropper that starts or reads back a file it never closed no longer stops at
+  "file not found". It is still reported as one `file.write`, with the final content. A
+  `RandomAccessFile` the sample never closed is now reported too, and an open file follows a
+  rename.
+- `ProcessBuilder` set-up is kept and reported (docs/GAPS.md 17). `environment()` returns one map per
+  builder, and `process.exec` lists the variables added, changed (`environment`) or removed
+  (`environmentRemoved`), and the `envp` given to `Runtime.exec`. `redirectOutput` and
+  `redirectError` write or append the program's output to the virtual file (`file.write`) and
+  leave the process's stream empty; `redirectErrorStream` merges; `inheritIO` sends the output
+  to the sample's console; a `redirectInput` file's content is reported as `process.stdin`, and
+  a missing one fails the start. `Process.info()` answers instead of throwing.
+- `java.nio.file.Files` follows a real disk in more places (most of docs/GAPS.md 18). `CREATE_NEW` and
+  `createDirectory` fail on something already there, which is how samples tell a first run from
+  a later one; writing without `CREATE` to a missing file fails; writing without
+  `TRUNCATE_EXISTING` overwrites in place; deleting a folder with contents throws
+  `DirectoryNotEmptyException`; folders can be moved (with their contents) and copied (empty).
+  Hiding, write-protecting, back-dating or re-owning a file (`Files.setAttribute` and its
+  relatives, the attribute views, `File.setReadOnly`, `File.setLastModified`) is kept on the
+  file and reported as the new `file.attribute` event; `isHidden`, `canWrite`, `lastModified`
+  and `readAttributes` then agree, and a write-protected file cannot be opened for writing. On
+  the Windows profile a leading dot no longer makes a file hidden, as on Windows.
 - Randomness the JDK draws for itself is seeded from `environment.randomSeed`: a
   `KeyGenerator`, `KeyPairGenerator`, `Cipher`, `Signature` or `KeyAgreement` the sample
   gives no `SecureRandom` got the analysis machine's entropy, so session keys, key pairs,

@@ -514,10 +514,10 @@ final class FileStubs {
                 return copy(fs, ctx, first);
             case "move": {
                 String target = ctx.arg(1).toString();
-                replaceable(fs, ctx, target);
                 if (!fs.isDirectory(first)) {
                     required(fs, first);
                 }
+                replaceable(fs, ctx, target);
                 // A folder takes its contents along, as on a real disk.
                 fs.rename(first, target);
                 return ctx.arg(1);

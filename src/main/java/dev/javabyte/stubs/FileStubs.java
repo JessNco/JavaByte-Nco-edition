@@ -80,11 +80,15 @@ final class FileStubs {
         });
         stubs.on("java/io/RandomAccessFile", "<init>", ctx -> {
             String path = path(ctx.arg(0));
+            boolean writable = ctx.stringArg(1).contains("w");
             byte[] existing = fs.isFile(path) ? fs.read(path) : null;
-            if (existing == null && !ctx.stringArg(1).contains("w")) {
+            if (existing == null && !writable) {
                 throw notFound(fs, path);
             }
-            return new SimRandomAccessFile(fs, path, existing == null ? new byte[0] : existing.clone());
+            if (writable && (fs.isDirectory(path) || fs.isReadOnly(path))) {
+                throw denied(fs, path);
+            }
+            return new SimRandomAccessFile(fs, path, existing == null ? new byte[0] : existing.clone(), writable);
         });
 
         // Only the overloads whose first argument names a file are redirected.
@@ -232,11 +236,110 @@ final class FileStubs {
         return new SimFileInputStream(data);
     }
 
+    /** What {@code java.io} says when a file may not be opened for writing: it is a folder, or write-protected. */
+    private static FileNotFoundException denied(VirtualFileSystem fs, String path) {
+        return new FileNotFoundException(path + (fs.isWindows() ? " (Access is denied)"
+                : fs.isDirectory(path) ? " (Is a directory)" : " (Permission denied)"));
+    }
+
     private static SimFileOutputStream openOutput(VirtualFileSystem fs, String path, boolean append) throws FileNotFoundException {
-        if (fs.isDirectory(path)) {
-            throw new FileNotFoundException(path + " (Is a directory)");
+        if (fs.isDirectory(path) || fs.isReadOnly(path)) {
+            throw denied(fs, path);
         }
         return new SimFileOutputStream(fs, path, append);
+    }
+
+    /**
+     * Opens a file for writing as {@code Files.newOutputStream}, {@code Files.write} and
+     * {@code Files.newBufferedWriter} do, by the open options given: none means create or
+     * empty the file. With options, a file that is missing is created only for {@code CREATE}
+     * or {@code CREATE_NEW}, one that exists is refused for {@code CREATE_NEW} (how a sample
+     * tells a first run from a later one) and is emptied only for {@code TRUNCATE_EXISTING};
+     * otherwise the new bytes overwrite the old from the start, or follow them for {@code APPEND}.
+     */
+    private static OutputStream openByOptions(VirtualFileSystem fs, CallContext ctx, String path) throws IOException {
+        List<Object> options = new ArrayList<>();
+        for (Object arg : ctx.args) {
+            if (arg instanceof java.nio.file.OpenOption[] several) {
+                options.addAll(java.util.Arrays.asList(several));
+            }
+        }
+        if (options.contains(StandardOpenOption.READ)) {
+            throw ctx.raise(new IllegalArgumentException("READ not allowed"));
+        }
+        boolean append = options.contains(StandardOpenOption.APPEND);
+        boolean truncate = options.isEmpty() || options.contains(StandardOpenOption.TRUNCATE_EXISTING);
+        if (append && truncate) {
+            throw ctx.raise(new IllegalArgumentException("APPEND + TRUNCATE_EXISTING not allowed"));
+        }
+        if (fs.isDirectory(path)) {
+            throw new java.nio.file.FileSystemException(path, null, fs.isWindows() ? "Access is denied" : "Is a directory");
+        }
+        boolean exists = fs.isFile(path);
+        if (exists && options.contains(StandardOpenOption.CREATE_NEW)) {
+            fs.exists(path); // the marker the sample looked for is reported as a check
+            throw new FileAlreadyExistsException(path);
+        }
+        if (!exists && !options.isEmpty() && !options.contains(StandardOpenOption.CREATE)
+                && !options.contains(StandardOpenOption.CREATE_NEW)) {
+            fs.read(path); // reported as a file the sample looked for
+            throw new NoSuchFileException(path);
+        }
+        if (fs.isReadOnly(path)) {
+            throw new java.nio.file.AccessDeniedException(path);
+        }
+        if (!exists || append || truncate) {
+            return new SimFileOutputStream(fs, path, append);
+        }
+        return java.nio.channels.Channels.newOutputStream(
+                dev.javabyte.env.SimFileChannel.open(fs, path, false, true, false, false));
+    }
+
+    /**
+     * {@code Files.setAttribute} by the attribute's name, {@code [view:]name}; the other
+     * {@code Files} setters come here too. The value is stored and reported by the view.
+     */
+    @SuppressWarnings("unchecked")
+    private static void setAttribute(VirtualMachine vm, VirtualFileSystem fs, CallContext ctx, String path, String attribute,
+            Object value) throws IOException {
+        int colon = attribute.indexOf(':');
+        String viewName = colon < 0 ? "basic" : attribute.substring(0, colon);
+        String name = attribute.substring(colon + 1);
+        try {
+            if (!List.of("basic", "dos", "posix", "owner").contains(viewName) || viewName.equals("posix") && fs.isWindows()) {
+                throw new UnsupportedOperationException("View '" + viewName + "' not available");
+            }
+            dev.javabyte.env.SimFileAttributeView view =
+                    new dev.javabyte.env.SimFileAttributeView(fs, path, vm.env.machine.userName, viewName);
+            boolean dos = viewName.equals("dos");
+            boolean posix = viewName.equals("posix");
+            switch (name) {
+                case "lastModifiedTime" -> view.setTimes((java.nio.file.attribute.FileTime) value, null, null);
+                case "lastAccessTime" -> view.setTimes(null, (java.nio.file.attribute.FileTime) value, null);
+                case "creationTime" -> view.setTimes(null, null, (java.nio.file.attribute.FileTime) value);
+                case "readonly" -> view.setReadOnly((Boolean) requireView(dos, name, value));
+                case "hidden" -> view.setHidden((Boolean) requireView(dos, name, value));
+                case "system" -> view.setSystem((Boolean) requireView(dos, name, value));
+                case "archive" -> view.setArchive((Boolean) requireView(dos, name, value));
+                case "permissions" -> view.setPermissions(
+                        (java.util.Set<java.nio.file.attribute.PosixFilePermission>) requireView(posix, name, value));
+                case "group" -> view.setGroup((java.nio.file.attribute.GroupPrincipal) requireView(posix, name, value));
+                case "owner" -> view.setOwner((java.nio.file.attribute.UserPrincipal)
+                        requireView(posix || viewName.equals("owner"), name, value));
+                default -> throw new IllegalArgumentException("'" + name + "' not recognized");
+            }
+        } catch (UnsupportedOperationException | IllegalArgumentException | ClassCastException | NullPointerException expected) {
+            // What a real file system answers for a view or attribute it does not have or a
+            // value of the wrong kind: the sample's to catch.
+            throw ctx.raise(expected);
+        }
+    }
+
+    private static Object requireView(boolean viewHasIt, String name, Object value) {
+        if (!viewHasIt) {
+            throw new IllegalArgumentException("'" + name + "' not recognized");
+        }
+        return java.util.Objects.requireNonNull(value);
     }
 
     /**
@@ -364,8 +467,10 @@ final class FileStubs {
             case "isRegularFile":
                 return fs.isFile(first) ? 1 : 0;
             case "isWritable":
-                return 1;
-            case "isHidden", "isSymbolicLink":
+                return fs.isReadOnly(first) ? 0 : 1;
+            case "isHidden":
+                return fs.isHidden(first) ? 1 : 0;
+            case "isSymbolicLink":
                 return 0;
             case "isSameFile":
                 return fs.absolute(first).equalsIgnoreCase(fs.absolute(ctx.arg(1).toString())) ? 1 : 0;
@@ -382,12 +487,11 @@ final class FileStubs {
             case "newInputStream":
                 return new SimFileInputStream(required(fs, first));
             case "newOutputStream":
-                return openOutput(fs, first, hasOption(ctx, StandardOpenOption.APPEND));
+                return openByOptions(fs, ctx, first);
             case "newBufferedReader":
                 return new BufferedReader(new InputStreamReader(new SimFileInputStream(required(fs, first)), charsetArg(ctx, 1)));
             case "newBufferedWriter":
-                return new BufferedWriter(new OutputStreamWriter(
-                        openOutput(fs, first, hasOption(ctx, StandardOpenOption.APPEND)), charsetArg(ctx, 1)));
+                return new BufferedWriter(new OutputStreamWriter(openByOptions(fs, ctx, first), charsetArg(ctx, 1)));
             case "write", "writeString": {
                 byte[] data;
                 if (ctx.arg(1) instanceof byte[] bytes) {
@@ -401,7 +505,7 @@ final class FileStubs {
                     }
                     data = lines.toString().getBytes(charsetArg(ctx, 2));
                 }
-                try (OutputStream out = openOutput(fs, first, hasOption(ctx, StandardOpenOption.APPEND))) {
+                try (OutputStream out = openByOptions(fs, ctx, first)) {
                     out.write(data);
                 }
                 return ctx.arg(0);
@@ -410,26 +514,48 @@ final class FileStubs {
                 return copy(fs, ctx, first);
             case "move": {
                 String target = ctx.arg(1).toString();
-                if (fs.exists(target) && !hasOption(ctx, StandardCopyOption.REPLACE_EXISTING)) {
-                    throw new FileAlreadyExistsException(target);
+                if (!fs.isDirectory(first)) {
+                    required(fs, first);
                 }
-                required(fs, first);
+                replaceable(fs, ctx, target);
+                // A folder takes its contents along, as on a real disk.
                 fs.rename(first, target);
                 return ctx.arg(1);
             }
-            case "delete":
-                if (!fs.delete(first)) {
+            case "delete", "deleteIfExists": {
+                if (fs.delete(first)) {
+                    return ctx.name.equals("delete") ? null : 1;
+                }
+                if (fs.isDirectory(first)) {
+                    // Refused because it has contents; cleanup code relies on this.
+                    throw new java.nio.file.DirectoryNotEmptyException(first);
+                }
+                if (ctx.name.equals("delete")) {
                     throw new NoSuchFileException(first);
                 }
-                return null;
-            case "deleteIfExists":
-                return fs.delete(first) ? 1 : 0;
+                return 0;
+            }
             case "createFile":
                 if (!fs.createFile(first)) {
                     throw new FileAlreadyExistsException(first);
                 }
                 return ctx.arg(0);
-            case "createDirectory", "createDirectories":
+            case "createDirectory": {
+                // Fails on a folder that is already there: samples use it as a "first run" test.
+                if (fs.exists(first)) {
+                    throw new FileAlreadyExistsException(first);
+                }
+                String parent = fs.parent(fs.absolute(first));
+                if (parent != null && !fs.isDirectory(parent)) {
+                    throw new NoSuchFileException(first);
+                }
+                fs.mkdirs(first);
+                return ctx.arg(0);
+            }
+            case "createDirectories":
+                if (fs.isFile(first)) {
+                    throw new FileAlreadyExistsException(first);
+                }
                 fs.mkdirs(first);
                 return ctx.arg(0);
             case "createTempFile", "createTempDirectory": {
@@ -456,7 +582,17 @@ final class FileStubs {
             }
             case "probeContentType":
                 return null;
-            case "setAttribute", "setPosixFilePermissions", "setLastModifiedTime", "setOwner":
+            case "setAttribute":
+                setAttribute(vm, fs, ctx, first, ctx.stringArg(1), ctx.arg(2));
+                return ctx.arg(0);
+            case "setLastModifiedTime":
+                setAttribute(vm, fs, ctx, first, "lastModifiedTime", ctx.arg(1));
+                return ctx.arg(0);
+            case "setPosixFilePermissions":
+                setAttribute(vm, fs, ctx, first, "posix:permissions", ctx.arg(1));
+                return ctx.arg(0);
+            case "setOwner":
+                setAttribute(vm, fs, ctx, first, "owner:owner", ctx.arg(1));
                 return ctx.arg(0);
             default:
                 return vm.router.gap("java.nio.file.Files." + ctx.name + ctx.desc, ctx.desc);
@@ -475,12 +611,18 @@ final class FileStubs {
     private static Object copy(VirtualFileSystem fs, CallContext ctx, String first) throws IOException {
         if (ctx.arg(0) instanceof InputStream in) {
             String target = ctx.arg(1).toString();
-            if (fs.exists(target) && !hasOption(ctx, StandardCopyOption.REPLACE_EXISTING)) {
-                throw new FileAlreadyExistsException(target);
-            }
+            replaceable(fs, ctx, target);
             byte[] data = in.readAllBytes();
             fs.write(target, data);
             return (long) data.length;
+        }
+        if (fs.isDirectory(first) && !(ctx.arg(1) instanceof OutputStream)) {
+            // Copying a folder makes an empty folder: its contents are not copied.
+            String target = ctx.arg(1).toString();
+            replaceable(fs, ctx, target);
+            fs.delete(target);
+            fs.mkdirs(target);
+            return ctx.arg(1);
         }
         byte[] data = required(fs, first);
         if (ctx.arg(1) instanceof OutputStream out) {
@@ -488,10 +630,27 @@ final class FileStubs {
             return (long) data.length;
         }
         String target = ctx.arg(1).toString();
-        if (fs.exists(target) && !hasOption(ctx, StandardCopyOption.REPLACE_EXISTING)) {
-            throw new FileAlreadyExistsException(target);
+        replaceable(fs, ctx, target);
+        if (fs.isDirectory(target)) {
+            fs.delete(target);
         }
         fs.write(target, data.clone());
         return ctx.arg(1);
+    }
+
+    /**
+     * Refuses a copy or move onto something that is there, as a real disk does: always
+     * without {@code REPLACE_EXISTING}, and with it when the target is a folder with contents.
+     */
+    private static void replaceable(VirtualFileSystem fs, CallContext ctx, String target) throws IOException {
+        if (!fs.exists(target)) {
+            return;
+        }
+        if (!hasOption(ctx, StandardCopyOption.REPLACE_EXISTING)) {
+            throw new FileAlreadyExistsException(target);
+        }
+        if (fs.isDirectory(target) && fs.hasChildren(target)) {
+            throw new java.nio.file.DirectoryNotEmptyException(target);
+        }
     }
 }

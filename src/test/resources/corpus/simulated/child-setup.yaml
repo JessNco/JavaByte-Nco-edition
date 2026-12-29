@@ -1,0 +1,31 @@
+description: What a sample sets up on a ProcessBuilder before starting a program is kept and reported, namely environment changes, output sent to a file the sample reads back, merged and inherited streams, input taken from a file, and the environment given to Runtime.exec.
+techniques: [child-environment, redirect-output-to-file, redirect-input-from-file]
+fixture: dev.javabyte.guest.sim.ChildSetup
+stages:
+  - name: run
+    config:
+      processes:
+        - {command: '^probe-tool$', stdout: "out\n", stderr: "err\n"}
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^environment s3cret false true true$'
+        - '^to file true true -1$'
+        - '^appended 2$'
+        - '^DESKTOP-\w+$'
+        - '^inherited -1 -1$'
+        - '^merged out\|err\| -1$'
+        - '^errors err out -1$'
+        - '^info true false \d+$'
+      events:
+        - {category: process, action: exec, where: {command: '^whoami$', environment: 'JAVA_TOOL_OPTIONS.*-javaagent:.*agent\.jar', environmentRemoved: 'TEMP', stdout: 'who\.txt$'}, because: variables given to the child are a finding}
+        - {category: process, action: exec, where: {command: '^whoami$', environment: 'C2_KEY.*s3cret'}}
+        - {category: file, action: write, where: {path: 'who\.txt$', preview: 'admin'}, because: the sample reads the answer from this file}
+        - {category: process, action: exec, where: {command: '^hostname$', stdout: '^append:.*who\.txt$'}}
+        - {category: process, action: exec, where: {command: '^hostname$', stdout: '^inherit$'}}
+        - {category: process, action: exec, where: {command: '^cmd\.exe$', stdin: 'cmds\.txt$'}}
+        - {category: process, action: stdin, where: {command: '^cmd\.exe$', preview: 'net user backdoor'}, because: the commands a shell is fed from a file are its real work}
+        - {category: process, action: exec, where: {command: '^java -jar stage2\.jar$', envp: 'STAGE_KEY=abc.*MODE=quiet'}}
+      absent:
+        - {category: process, action: exec, where: {command: '^hostname$', environment: '.'}, because: only changes are listed}
+      maxGaps: 0

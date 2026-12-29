@@ -160,8 +160,7 @@ final class FileTreeStubs {
             case "getLastModifiedTime":
                 return attributes(fs, user, first).lastModifiedTime();
             case "getOwner":
-                attributes(fs, user, first);
-                return new SimPrincipal(user);
+                return attributes(fs, user, first).owner();
             case "getPosixFilePermissions":
                 viewOrRefuse(fs, "Posix");
                 return attributes(fs, user, first).permissions();
@@ -216,7 +215,8 @@ final class FileTreeStubs {
                 fs.read(path); // reported as a file the sample looked for
                 throw new NoSuchFileException(path);
             }
-            fs.createFile(path);
+        } else if (writable && fs.isReadOnly(path)) {
+            throw new java.nio.file.AccessDeniedException(path);
         } else if (!writable) {
             fs.read(path); // reported as read, as opening a stream on it is
         }

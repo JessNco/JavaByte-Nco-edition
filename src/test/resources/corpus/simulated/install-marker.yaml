@@ -1,0 +1,33 @@
+description: First-run markers made with createDirectory and CREATE_NEW report that they are already there the second time, folders move and copy as on a real disk, and hiding, back-dating and write-protecting a dropped archive is recorded and then visible to the sample.
+techniques: [single-instance-marker, staging-folder-move, hide-dropped-file, timestomp]
+fixture: dev.javabyte.guest.sim.InstallMarker
+stages:
+  - name: run
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^marker folder done FileAlreadyExistsException done$'
+        - '^no parent NoSuchFileException$'
+        - '^marker file done FileAlreadyExistsException FileAlreadyExistsException$'
+        - '^no create NoSuchFileException false$'
+        - '^in place XXne1\|line2\|$'
+        - '^truncated new$'
+        - '^delete full DirectoryNotEmptyException DirectoryNotEmptyException$'
+        - '^move folder done false 4$'
+        - '^copy folder done true 0$'
+        - '^replace FileAlreadyExistsException done 3 DirectoryNotEmptyException$'
+        - '^before false false true$'
+        - '^hidden true true true true$'
+        - '^dated 1262304000000 1262304000000$'
+        - '^system true$'
+        - '^read only true false false FileNotFoundException AccessDeniedException 4$'
+        - '^missing NoSuchFileException$'
+      events:
+        - {category: file, action: rename, where: {from: 'Updater\\stage$', to: 'Updater\\live$', entriesMoved: '^1$'}}
+        - {category: file, action: attribute, where: {path: 'live\\p\.jar$', attribute: '^dos:hidden$', value: '^true$'}, because: hiding a dropped archive is a finding}
+        - {category: file, action: attribute, where: {path: 'live\\p\.jar$', attribute: '^lastModifiedTime$', value: '^2010-01-01T00:00:00Z$'}, because: so is back-dating it}
+        - {category: file, action: attribute, where: {path: 'installed\.lock$', attribute: '^dos:system$', value: '^true$'}}
+        - {category: file, action: attribute, where: {path: 'live\\p\.jar$', attribute: '^dos:readonly$', value: '^true$'}}
+      absent:
+        - {category: file, action: write, where: {path: 'absent\.txt$'}}
+      maxGaps: 0

@@ -31,6 +31,33 @@ public final class VirtualFileSystem {
         public boolean touchedByGuest;
         /** True for a file from {@code environment.files}, an override the report has to name when it is used. */
         boolean fromConfig;
+        /** The DOS flags, which a sample sets to hide or protect what it dropped. */
+        public boolean hidden;
+        public boolean readOnly;
+        public boolean system;
+        /** Creation and last access times a sample set; null means the modification time. */
+        public Long created;
+        public Long accessed;
+        /** POSIX permissions a sample set, as {@code rwxr-x---}; null means the defaults. */
+        public String permissions;
+        /** The owner and group a sample set; null means the simulated user. */
+        public String owner;
+        public String group;
+        /** The DOS archive flag if a sample set it; null means the default (set on files). */
+        public Boolean archive;
+
+        /** Takes over the flags, times and owner of the node this one replaces at the same path. */
+        void keepAttributesOf(Node old) {
+            hidden = old.hidden;
+            readOnly = old.readOnly;
+            system = old.system;
+            created = old.created;
+            accessed = old.accessed;
+            permissions = old.permissions;
+            owner = old.owner;
+            group = old.group;
+            archive = old.archive;
+        }
 
         Node(String path, boolean directory, byte[] data, long modified) {
             this.path = path;
@@ -49,11 +76,28 @@ public final class VirtualFileSystem {
     private static final int MAX_DELETE_ON_EXIT = 10_000;
     /** Absolute paths given to {@code File.deleteOnExit}, in registration order, each once. */
     private final java.util.Set<String> deleteOnExit = new java.util.LinkedHashSet<>();
-    private final List<SimFileOutputStream> openOutputs = new ArrayList<>();
+    /**
+     * A stream, file or channel the guest has open for writing. What it holds is the file's
+     * content as far as the guest can tell, although the {@code file.write} event that reports
+     * it waits for the close, so that one dropped file is one event.
+     */
+    interface OpenWriter {
+        /** The file's content now, if it changed since this was last asked; otherwise null. */
+        byte[] unsynced();
+
+        /** Stores the content with its {@code file.write} event, unless that is already done. */
+        void commit();
+
+        /** The file was renamed while open: what is written from now on belongs under the new path. */
+        void moved(String newPath);
+    }
+
+    /** Every writer still open, in the order they were opened. */
+    private final List<OpenWriter> openWriters = new ArrayList<>();
+    /** The same writers by the key of their path, for {@link #node}. */
+    private final Map<String, List<OpenWriter>> writersByKey = new java.util.HashMap<>();
     /** Files the sample wrote that {@link #deleteMarkedOnExit} removed; at most {@link #MAX_DELETE_ON_EXIT}. */
     private final List<Node> removedOnExit = new ArrayList<>();
-    /** Commit actions of the channels that own a file and are still open ({@link SimFileChannel#open}). */
-    private final List<Runnable> openChannels = new ArrayList<>();
     private String workingDirectory;
     private long writtenBytes;
     /** The time new files and folders are stamped with: the moment the run started. */
@@ -222,7 +266,25 @@ public final class VirtualFileSystem {
     // ------------------------------------------------------------------ guest operations
 
     public Node node(String path) {
-        return nodes.get(key(path));
+        return synced(key(path));
+    }
+
+    /**
+     * The node under a key, after it has been given what streams and channels still open on it
+     * have written so far. No event: the write is reported when the writer is closed.
+     */
+    private Node synced(String key) {
+        Node node = nodes.get(key);
+        List<OpenWriter> writers = node == null || node.directory ? null : writersByKey.get(key);
+        if (writers != null) {
+            for (OpenWriter writer : writers) {
+                byte[] current = writer.unsynced();
+                if (current != null) {
+                    node.data = current;
+                }
+            }
+        }
+        return node;
     }
 
     /**
@@ -292,7 +354,10 @@ public final class VirtualFileSystem {
         addDirectory(parent(absolute(path)));
         Node node = new Node(absolute(path), false, data, now);
         node.touchedByGuest = true;
-        nodes.put(key(path), node);
+        Node old = nodes.put(key(path), node);
+        if (old != null && !old.directory) {
+            node.keepAttributesOf(old);
+        }
         events.add("file", "write", "path", node.path, "size", data.length,
                 "sha256", VirtualMachine.sha256(data), "preview", dev.javabyte.vm.Values.preview(data, 96));
     }
@@ -320,7 +385,7 @@ public final class VirtualFileSystem {
     /** Deletes a file or an empty folder; false if nothing is there or the folder has contents. */
     public boolean delete(String path) {
         Node target = nodes.get(key(path));
-        if (target != null && target.directory && hasChildren(path)) {
+        if (target != null && target.directory && hasChildrenUnder(path)) {
             // As on a real disk: wipers and cleanup code delete contents first and rely on
             // this failing otherwise.
             events.add("file", "delete", "path", absolute(path), "existed", true, "result", "refused: directory not empty");
@@ -349,11 +414,12 @@ public final class VirtualFileSystem {
         for (int i = paths.size() - 1; i >= 0; i--) {
             String path = paths.get(i);
             Node target = nodes.get(key(path));
-            if (target != null && target.directory && hasChildren(path)) {
+            if (target != null && target.directory && hasChildrenUnder(path)) {
                 events.add("file", "delete", "path", path, "existed", true, "result", "refused: directory not empty",
                         "via", "deleteOnExit");
                 continue;
             }
+            synced(key(path));
             Node removed = nodes.remove(key(path));
             if (removed != null && removed.touchedByGuest && !removed.directory) {
                 // A dropper marks its payload for deletion as it starts it. The payload is the
@@ -364,7 +430,7 @@ public final class VirtualFileSystem {
         }
     }
 
-    private boolean hasChildren(String directory) {
+    private boolean hasChildrenUnder(String directory) {
         String base = key(directory);
         String prefix = base.endsWith(String.valueOf(separator)) ? base : base + separator;
         return nodes.keySet().stream().anyMatch(candidate -> candidate.startsWith(prefix) && candidate.length() > prefix.length());
@@ -382,7 +448,7 @@ public final class VirtualFileSystem {
     public boolean rename(String from, String to) {
         String fromKey = key(from);
         String toKey = key(to);
-        Node source = nodes.get(fromKey);
+        Node source = synced(fromKey);
         if (source == null) {
             return false;
         }
@@ -402,8 +468,10 @@ public final class VirtualFileSystem {
             }
         }
         nodes.remove(fromKey);
+        follow(fromKey, absolute(to));
         Node moved = new Node(absolute(to), source.directory, source.data, now);
         moved.touchedByGuest = true;
+        moved.keepAttributesOf(source);
         addDirectory(parent(absolute(to)));
         nodes.put(toKey, moved);
         // Each child keeps its own modification time, as a real move does; only its path changes.
@@ -412,7 +480,9 @@ public final class VirtualFileSystem {
             Node child = entry.getValue();
             Node relocated = new Node(moved.path + child.path.substring(sourceLength), child.directory, child.data, child.modified);
             relocated.touchedByGuest = true;
+            relocated.keepAttributesOf(child);
             nodes.remove(entry.getKey());
+            follow(entry.getKey(), relocated.path);
             nodes.put(key(relocated.path), relocated);
         }
         events.add("file", "rename", "from", source.path, "to", moved.path,
@@ -443,29 +513,88 @@ public final class VirtualFileSystem {
 
     // ------------------------------------------------------------------ bookkeeping
 
-    void track(SimFileOutputStream stream) {
-        openOutputs.add(stream);
+    /**
+     * Registers a stream, file or channel opened for writing. As on a real disk the file is
+     * there from this moment: it is created empty if missing, and emptied if {@code truncate}.
+     * Neither is reported here; the writer's {@code commit} reports the file once, with what it
+     * finally holds.
+     *
+     * @return true if the file did not exist and was created
+     */
+    boolean opened(String path, OpenWriter writer, boolean truncate) {
+        String key = key(path);
+        Node node = nodes.get(key);
+        boolean created = node == null;
+        if (created) {
+            addDirectory(parent(absolute(path)));
+            node = new Node(absolute(path), false, new byte[0], now);
+            nodes.put(key, node);
+        } else if (truncate && !node.directory) {
+            node.data = new byte[0];
+        }
+        node.touchedByGuest = true;
+        openWriters.add(writer);
+        writersByKey.computeIfAbsent(key, k -> new ArrayList<>()).add(writer);
+        return created;
     }
 
-    /** As {@link #track}, for a channel that owns its file: {@code commit} writes what it holds. */
-    void trackOpen(Runnable commit) {
-        openChannels.add(commit);
+    /** Takes the writers open on a file along when it is renamed, as an open handle follows its file. */
+    private void follow(String fromKey, String newPath) {
+        List<OpenWriter> writers = writersByKey.remove(fromKey);
+        if (writers != null) {
+            writers.forEach(writer -> writer.moved(newPath));
+            writersByKey.computeIfAbsent(key(newPath), k -> new ArrayList<>()).addAll(writers);
+        }
     }
 
-    void untrackOpen(Runnable commit) {
-        openChannels.remove(commit);
+    /** Forgets a writer the guest closed; the caller commits it. */
+    void closed(String path, OpenWriter writer) {
+        openWriters.remove(writer);
+        String key = key(path);
+        List<OpenWriter> writers = writersByKey.get(key);
+        if (writers != null) {
+            writers.remove(writer);
+            if (writers.isEmpty()) {
+                writersByKey.remove(key);
+            }
+        }
     }
 
-    /** Commits streams and channels the guest never closed, so their content still appears in the report. */
+    /** Commits streams, files and channels the guest never closed, so their content still appears in the report. */
     public void commitOpenStreams() {
-        new ArrayList<>(openOutputs).forEach(SimFileOutputStream::commit);
-        openOutputs.clear();
-        new ArrayList<>(openChannels).forEach(Runnable::run);
-        openChannels.clear();
+        new ArrayList<>(openWriters).forEach(OpenWriter::commit);
+        openWriters.clear();
+        writersByKey.clear();
     }
 
-    void untrack(SimFileOutputStream stream) {
-        openOutputs.remove(stream);
+    // ------------------------------------------------------------------ attributes
+
+    /**
+     * Records that the sample changed an attribute of a file or folder, as {@code
+     * file.attribute}. The caller has stored the value on the node.
+     *
+     * @param attribute the attribute by the name {@code Files.setAttribute} knows it, such as {@code dos:hidden}
+     */
+    public void attributeChanged(Node node, String attribute, Object value) {
+        node.touchedByGuest |= !node.directory;
+        events.add("file", "attribute", "path", node.path, "attribute", attribute, "value", String.valueOf(value));
+    }
+
+    /** Whether a path is hidden: by its flag, or on a POSIX system by a leading dot. */
+    public boolean isHidden(String path) {
+        Node node = nodes.get(key(path));
+        return node != null && node.hidden || !windows && name(path).startsWith(".");
+    }
+
+    /** True if a file is there and write-protected, so that opening it for writing fails. */
+    public boolean isReadOnly(String path) {
+        Node node = nodes.get(key(path));
+        return node != null && !node.directory && node.readOnly;
+    }
+
+    /** True if a folder has anything in it. */
+    public boolean hasChildren(String directory) {
+        return hasChildrenUnder(directory);
     }
 
     /** Files the guest created or modified, including those deleted only by {@code deleteOnExit}. */

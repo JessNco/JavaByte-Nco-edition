@@ -1,0 +1,29 @@
+description: A dropper that never closes its streams still finds the files it wrote, at their current size, and so goes on to start what it dropped; each file is reported once, with its final content.
+techniques: [drop-without-close, drop-then-run]
+fixture: dev.javabyte.guest.sim.UnclosedDrop
+stages:
+  - name: run
+    expect:
+      outcomes: [completed]
+      stdout:
+        - '^opened true 0$'
+        - '^unflushed true 4$'
+        - '^flushed 14$'
+        - '^grown 6$'
+        - '^random opened true 0$'
+        - '^random 6$'
+        - '^copied 3$'
+        - '^channel 5$'
+        - '^empty true 0$'
+      events:
+        - {category: process, action: exec, where: {command: 'drop\\d8\.exe$'}, because: the sample starts the program only if it finds the file it is still writing}
+        - {category: file, action: write, where: {path: 'd8\.exe$', size: '^6$', preview: '^hex:4d5a'}, because: the one event has the final content}
+        - {category: file, action: write, where: {path: 'run\.bat$', size: '^14$'}}
+        - {category: file, action: write, where: {path: 'cfg\.dat$', size: '^6$'}, because: a random access file the sample never closed is still reported}
+        - {category: file, action: write, where: {path: 'copy\.bin$', size: '^3$'}}
+        - {category: file, action: write, where: {path: 'chan\.bin$', size: '^5$'}}
+        - {category: file, action: write, where: {path: 'empty\.flag$', size: '^0$'}}
+      absent:
+        - {category: file, action: write, where: {path: 'd8\.exe$', size: '^[0-5]$'}, because: a file still open is not reported in parts}
+        - {category: file, action: read-missing, where: {path: 'drop\\'}}
+      maxGaps: 0

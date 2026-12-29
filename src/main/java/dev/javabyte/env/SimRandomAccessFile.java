@@ -8,18 +8,50 @@ import java.util.Arrays;
  * Imitates {@code java.io.RandomAccessFile} over a virtual file. The real class has no
  * constructor that avoids opening a file, so this is a look-alike rather than a subclass.
  */
-public final class SimRandomAccessFile implements StandIn {
+public final class SimRandomAccessFile implements StandIn, VirtualFileSystem.OpenWriter {
 
     private final VirtualFileSystem fs;
     private final String path;
     private byte[] data;
     private int position;
     private boolean dirty;
+    /** True while the disk does not yet show a change made here. */
+    private boolean unsynced;
+    private final boolean writable;
 
-    public SimRandomAccessFile(VirtualFileSystem fs, String path, byte[] initial) {
+    /**
+     * @param initial  a copy of what the file holds, empty if it does not exist
+     * @param writable true for the modes that write ("rw", "rws", "rwd"): the file then exists
+     *                 from now on, and what is written is visible on the virtual disk before the
+     *                 close, which reports it
+     */
+    public SimRandomAccessFile(VirtualFileSystem fs, String path, byte[] initial, boolean writable) {
         this.fs = fs;
         this.path = path;
         this.data = initial;
+        this.writable = writable;
+        if (writable) {
+            // A file this call created is reported even if nothing is ever written to it.
+            dirty = fs.opened(path, this, false);
+        }
+    }
+
+    @Override
+    public byte[] unsynced() {
+        if (!unsynced) {
+            return null;
+        }
+        unsynced = false;
+        return data.clone();
+    }
+
+    @Override
+    public void commit() {
+        if (dirty) {
+            dirty = false;
+            unsynced = false;
+            fs.write(path, data.clone());
+        }
     }
 
     @Override
@@ -72,6 +104,7 @@ public final class SimRandomAccessFile implements StandIn {
         System.arraycopy(b, off, data, position, len);
         position += len;
         dirty = true;
+        unsynced = true;
     }
 
     // ------------------------------------------------------------------ DataInput / DataOutput
@@ -163,6 +196,7 @@ public final class SimRandomAccessFile implements StandIn {
         data = Arrays.copyOf(data, (int) newLength);
         position = Math.min(position, data.length);
         dirty = true;
+        unsynced = true;
     }
 
     public int skipBytes(int n) {
@@ -187,14 +221,15 @@ public final class SimRandomAccessFile implements StandIn {
             public void replace(byte[] bytes) {
                 data = bytes;
                 dirty = true;
+                unsynced = true;
             }
         }, position);
     }
 
     public void close() {
-        if (dirty) {
-            fs.write(path, data);
-            dirty = false;
+        if (writable) {
+            fs.closed(path, this);
         }
+        commit();
     }
 }

@@ -16,8 +16,8 @@ import java.util.Arrays;
  *
  * <p>A channel either belongs to a stream or {@code RandomAccessFile}, which then holds the
  * bytes, or owns its file ({@link #open}). A channel that owns its file works on its own copy
- * of the bytes until it is closed: the file on the virtual disk, and any other channel on it,
- * shows the old content until then. A lock request always succeeds: samples take one
+ * of the bytes: the file on the virtual disk shows what it has written so far, without an
+ * event, and the write is reported when the channel is closed. A lock request always succeeds: samples take one
  * as a "single instance" guard, and the virtual disk has exactly one user.
  */
 public final class SimFileChannel extends FileChannel {
@@ -52,8 +52,8 @@ public final class SimFileChannel extends FileChannel {
         VirtualFileSystem.Node node = fs.node(path);
         byte[] initial = node == null || node.directory || truncate ? new byte[0] : node.data;
         OwnedFile file = new OwnedFile(fs, path, initial, writable, truncate && node != null && node.data.length > 0);
-        if (writable) {
-            fs.trackOpen(file);
+        if (writable && fs.opened(path, file, truncate)) {
+            file.dirty = true; // a file this call created is reported even if nothing is written
         }
         SimFileChannel channel = new SimFileChannel(file, append ? initial.length : 0);
         channel.readable = readable;
@@ -61,13 +61,15 @@ public final class SimFileChannel extends FileChannel {
         return channel;
     }
 
-    /** The bytes of a file opened through {@link #open}; {@link #run} commits them. */
-    private static final class OwnedFile implements Storage, Runnable {
+    /** The bytes of a file opened through {@link #open}; {@link #commit} reports them. */
+    private static final class OwnedFile implements Storage, VirtualFileSystem.OpenWriter {
         private final VirtualFileSystem fs;
         private final String path;
         private final boolean writable;
         private byte[] data;
         private boolean dirty;
+        /** True while the disk does not yet show a change made here. */
+        private boolean unsynced;
 
         OwnedFile(VirtualFileSystem fs, String path, byte[] data, boolean writable, boolean dirty) {
             this.fs = fs;
@@ -86,6 +88,16 @@ public final class SimFileChannel extends FileChannel {
             }
             data = bytes;
             dirty = true;
+            unsynced = true;
+        }
+
+        @Override
+        public byte[] unsynced() {
+            if (!unsynced) {
+                return null;
+            }
+            unsynced = false;
+            return data.clone();
         }
 
         @Override
@@ -98,14 +110,17 @@ public final class SimFileChannel extends FileChannel {
 
         @Override
         public void closed() {
-            fs.untrackOpen(this);
-            run();
+            if (writable) {
+                fs.closed(path, this);
+            }
+            commit();
         }
 
         @Override
-        public void run() {
+        public void commit() {
             if (dirty) {
                 dirty = false;
+                unsynced = false;
                 fs.write(path, data);
             }
         }

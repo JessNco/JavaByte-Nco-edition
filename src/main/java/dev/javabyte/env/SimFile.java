@@ -66,14 +66,14 @@ public final class SimFile extends File {
     }
 
     @Override public boolean canRead() { return fs.exists(path); }
-    @Override public boolean canWrite() { return true; }
+    @Override public boolean canWrite() { return !fs.isReadOnly(path); }
     @Override public boolean canExecute() { return fs.exists(path); }
     @Override public boolean exists() { return fs.exists(path); }
     // Like exists(), these go through fs.exists() first so the probe is reported: which files a
     // sample looks for is evidence, whichever of the three methods it happens to use.
     @Override public boolean isDirectory() { return fs.exists(path) && fs.isDirectory(path); }
     @Override public boolean isFile() { return fs.exists(path) && fs.isFile(path); }
-    @Override public boolean isHidden() { return getName().startsWith("."); }
+    @Override public boolean isHidden() { return fs.isHidden(path); }
 
     @Override
     public long lastModified() {
@@ -161,14 +161,28 @@ public final class SimFile extends File {
         VirtualFileSystem.Node node = fs.node(path);
         if (node != null) {
             node.modified = time;
+            fs.attributeChanged(node, "lastModifiedTime", java.nio.file.attribute.FileTime.fromMillis(time));
         }
         return node != null;
     }
 
-    // Permission and attribute changes are accepted and ignored; the virtual disk has no ACLs.
-    @Override public boolean setReadOnly() { return fs.exists(path); }
-    @Override public boolean setWritable(boolean writable, boolean ownerOnly) { return fs.exists(path); }
-    @Override public boolean setWritable(boolean writable) { return fs.exists(path); }
+    /** Sets or clears the write protection of a file that exists, with a {@code file.attribute} event when it changes. */
+    private boolean protect(boolean readOnly) {
+        if (!fs.exists(path)) {
+            return false;
+        }
+        VirtualFileSystem.Node node = fs.node(path);
+        if (node.readOnly != readOnly) {
+            node.readOnly = readOnly;
+            fs.attributeChanged(node, "dos:readonly", readOnly);
+        }
+        return true;
+    }
+
+    @Override public boolean setReadOnly() { return protect(true); }
+    @Override public boolean setWritable(boolean writable, boolean ownerOnly) { return protect(!writable); }
+    @Override public boolean setWritable(boolean writable) { return protect(!writable); }
+    // Read and execute permission changes are accepted and ignored; the virtual disk has no ACLs.
     @Override public boolean setReadable(boolean readable, boolean ownerOnly) { return fs.exists(path); }
     @Override public boolean setReadable(boolean readable) { return fs.exists(path); }
     @Override public boolean setExecutable(boolean executable, boolean ownerOnly) { return fs.exists(path); }

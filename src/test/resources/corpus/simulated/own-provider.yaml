@@ -19,9 +19,9 @@ stages:
       events:
         - {category: crypto, action: provider-added, where: {provider: '^BC$', class: 'BundledProvider'}}
         - {category: gap, action: provider-substituted, where: {provider: '^BC$', engine: Cipher, algorithm: 'AES/CBC/PKCS7Padding', answeredBy: 'AES/CBC/PKCS5Padding'}}
-        - {category: gap, action: provider-algorithm-missing, where: {provider: '^BC$', algorithm: Whirlpool}}
         - {category: crypto, action: cipher-output, where: {preview: 'http://c2\.provider\.test/gate'}}
         - {category: net, action: http, where: {url: 'c2\.provider\.test/gate'}}
       absent:
+        - {category: gap, action: provider-algorithm-missing}
         - {category: gap, action: phantom-superclass}
         - {category: policy, action: blocked}

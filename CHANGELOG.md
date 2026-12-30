@@ -189,6 +189,22 @@ Notable changes, newest first. The report's JSON layout has its own version,
   construct nothing from and is never registered with the analysis JVM; what the sample asks
   it for is answered by the JDK's implementation of the same algorithm and reported as
   `gap.provider-substituted`, or as `gap.provider-algorithm-missing` where the JDK has none.
+- The code of a sample's own security provider now runs where it is needed (the rest of gap
+  53): an algorithm the JDK lacks (RIPEMD160, Whirlpool, Twofish, Serpent, a `BKS` key
+  store, a cipher of the sample's own invention) is computed by the provider's
+  implementation, run in the interpreter behind the JDK's own `Cipher`, `MessageDigest`,
+  `Mac`, `Signature`, `KeyFactory`, `SecretKeyFactory`, `KeyGenerator`, `KeyPairGenerator`,
+  `KeyAgreement`, `AlgorithmParameters`, `KeyStore` or `CertificateFactory`, so keys, input
+  and output appear in the usual `crypto` events, with `crypto.provider-algorithm` naming
+  the class. It is found by name, alias, transformation and provider object, and with no
+  provider named once the provider is registered. Signatures, key factories, key pair
+  generators and key agreements always use the provider's code, since the JDK's refuses the
+  provider's key objects (`ECDSA` keys). For other algorithms the JDK has too, the JDK's
+  still answers by default; the new `environment.providerCode: own` runs the provider's
+  there as well. The JDK is handed a provider made for the one request, whose services
+  return an object the interpreter built from a class of the sample: a table entry that
+  names a JDK class, a class of the tool or a missing class constructs nothing
+  (`gap.provider-algorithm-missing`). Checked against BouncyCastle 1.60, 1.70 and 1.78.1.
 - A method that a class on the class path does not have (another version of the library, or a
   stand-in with only some of its methods) is answered with an object of the library's when it
   returns one, instead of null, which stopped the sample at the next call. The gap names the

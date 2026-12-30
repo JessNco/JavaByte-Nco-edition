@@ -260,6 +260,16 @@ java/security/Signature
 java/security/AlgorithmParameters
 java/security/AlgorithmParameterGenerator
 java/security/Principal
+# The classes a provider's own algorithms extend. They hold no code of their own; a sample's
+# subclass runs in the interpreter, behind the JDK's engine object (see InertObjectStubs).
+java/security/MessageDigestSpi
+java/security/SignatureSpi
+java/security/KeyFactorySpi
+java/security/KeyPairGeneratorSpi
+java/security/AlgorithmParametersSpi
+java/security/AlgorithmParameterGeneratorSpi
+java/security/KeyStoreSpi
+java/security/cert/CertificateFactorySpi
 # Providers are tables of class names that the JDK loads and constructs, shared by the whole JVM.
 # Every route to one (Security.getProvider, getProviders, and getProvider on each engine class) is
 # a stub returning a private copy, dev.javabyte.env.SimProvider. These lines cover a real provider

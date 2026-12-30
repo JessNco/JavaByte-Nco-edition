@@ -61,7 +61,7 @@ been fixed: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 2
 | 50 | Small thread and loader fidelity differences a sample can observe | Occasional | medium |
 | 51 | Serializing a sample's own objects fails with NotSerializableException: dev.javabyte.model.InstanceState | Occasional | large |
 | 52 | Arrays of sample classes are indistinguishable Object[]: reflection lookup with a sample-array parameter fails, instanceof/casts always pass | Occasional | large |
-| 53 | The code of a sample's own JCE provider (bundled BouncyCastle) is not run: algorithms the JDK lacks fail, and a provider's own algorithms do not exist | Occasional | large |
+| 53 | A sample's own security provider: a few kinds of algorithm and ways of registering one are still not run | Rare | small |
 | 54 | Smaller stubs missing: System.setOut/setErr/setIn ignored, some management beans and FileDescriptor members | Rare | small |
 | 55 | Throwable.fillInStackTrace() exposes the emulator's own frames; sample-defined exception classes get <init> frames on top of their trace | Rare | small |
 | 56 | ftp: URLs fail with MalformedURLException 'unknown protocol: ftp' and leave no network event | Rare | small |
@@ -285,23 +285,59 @@ been fixed: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 2
 - **Evidence:** Probes P15.java, src/P07.java, src/P08.java. Real: `P15.class.getMethod("ov",B[].class).invoke(null,(Object)new B[0])` = ovB[]; `(Object)new String[0] instanceof Target[]` false; `(Object)new Object[0] instanceof Target[]` false; casts Object[]->Target[], String[]->Target[], Target[]->Child[] throw ClassCastException; storing Target into Child[] throws ArrayStoreException; Target[].class.getName() = [LP08$Target;; A[].class==B[].class false; Class.forName("[LNope;") throws ClassNotFoundException. Emulator: `THREW java.lang.NoSuchMethodException: P15.ov([Ljava/lang/Object;)`; true; true; `cast Object[] to Target[] OK?!`, `cast String[] to Target[] OK?!`, `cast Target[] to Child[] OK?!`, `store Target in Child[] OK?!`; [Ljava.lang.Object;; true; `class [Ljava.lang.Object;`. No gap events.
 - **Fix:** Do the small step only and keep the documented representation: in ReflectionStubs (findMethod, the getConstructor/getDeclaredConstructor path at line 307, and InvokeStubs.sameErasure users) compare parameter lists with a matcher in which an Object[] class argument of depth n matches a descriptor whose element type is an interpreted (or phantom) class at the same depth, preferring an exact match first so real Object[] overloads still win; in forName, for an array name, resolve the element class first and throw ClassNotFoundException when it is neither a sample class nor an allowed JDK class. Recording element types per array (array class mirrors, checked INSTANCEOF/CHECKCAST/AASTORE) is a separate design change against a documented decision, large, and should not be bundled. Size of the real part: small.
 
-### 53. The code of a sample's own JCE provider (bundled BouncyCastle) is not run: algorithms the JDK lacks fail, and a provider's own algorithms do not exist
-
-- **Narrowed on 30 December 2026:** a sample's own `Provider` subclass is an object now (name,
-  version and table, on `dev.javabyte.env.SimGuestProvider`), `Security.addProvider`,
-  `insertProviderAt`, `getProvider`, `getProviders` and `removeProvider` keep it for the run,
-  and `getInstance(algorithm, "BC")` or `getInstance(algorithm, provider)` is answered by the
-  JDK's implementation of the same algorithm (`gap.provider-substituted`), under the JDK's
-  spelling where BouncyCastle's differs (`PKCS7Padding`, mode `NONE`, bare `RSA`,
-  `HMAC-SHA256`). Checked against a real BouncyCastle 1.70 on the class path: AES in CBC, ECB,
-  GCM and CTR, SHA-256, MD5, HMAC, PBKDF2 and RSA give the bytes a real JVM gives. What is
-  left:
-- **Size:** large
-- **What an analyst loses:** Sample stops early when it asks its provider for an algorithm the JDK does not have (RIPEMD160, Whirlpool, Twofish, Serpent, GOST, a `BKS` or `UBER` key store): it gets NoSuchAlgorithmException where a real run goes on, with `gap.provider-algorithm-missing`. A provider that implements an algorithm of its own invention (a guest `MessageDigestSpi` or `CipherSpi` under a made-up name) fails the same way. Where a provider's algorithm of a standard name differs from the JDK's in a default (parameter sizes, a default mode), the JDK's result is used and may differ.
-- **Evidence:** Probe of 30 December 2026 with bcprov-jdk15on 1.70 on `classpath`: real JVM 'ripemd = 0a9c3430f1339fadcf8db3e7893012cae9a8f755', emulator 'ripemd ! java.security.NoSuchAlgorithmException: No such algorithm: RIPEMD160' and gap.provider-algorithm-missing {provider BC, engine MessageDigest, algorithm RIPEMD160}. From the original evidence (probe C05.java, a guest Provider registering a guest MessageDigestSpi and CipherSpi): real 'md by name+provider = 0126', 'cipher by name+provider = hello'; these still fail.
-- **Fix:** Run the sample's own SPI classes. The provider's table is already kept as data (`SimGuestProvider`; its `getService` is final and answers nothing, so the JDK can construct nothing from it, and it must stay that way: the CHANGELOG records that route constructing arbitrary classes on the tool's class path). Resolve `Type.Algorithm` and `Alg.Alias.` entries of that table to guest SPI classes only, run them in the interpreter behind emulator-owned facades (`MessageDigest`, `Cipher`, `Mac`, `Signature`, `KeyFactory`, `SecretKeyFactory`; the SPI superclasses are phantom superclasses today and need shells), and keep the JDK's implementation for names the JDK has, where it is faster and already observed by the crypto events. Add the crypto events for the facades.
-
 ## Rare
+
+### 53. A sample's own security provider: a few kinds of algorithm and ways of registering one are still not run
+
+- **Narrowed on 30 December 2026, twice.** First, a sample's own `Provider` subclass became
+  an object (`dev.javabyte.env.SimGuestProvider`) that can be registered and asked for
+  algorithms, answered by the JDK's. Then the provider's own code was made to run: an
+  algorithm the JDK lacks (RIPEMD160, Twofish, a `BKS` key store, a cipher of the sample's
+  own invention), every signature, key factory, key pair generator and key agreement, and
+  with `environment.providerCode: own` every algorithm the provider has, is computed by the
+  sample's implementation in the interpreter, behind the JDK's engine object. Checked
+  against BouncyCastle 1.60, 1.70 and 1.78.1 on `classpath`, in both settings: digests,
+  block and stream ciphers, MACs, PBE, RSA, ECDSA, ECDH and a BKS store give what a real JVM
+  gives. What is left:
+- **Size:** small
+- **What an analyst loses:** (1) A provider's own `SecureRandom`, `SSLContext`,
+  `TrustManagerFactory`, `KeyManagerFactory`, `KEM`, `CertPathValidator` or `CertStore` is
+  not run: the sample gets the emulator's or the JDK's, or `NoSuchAlgorithmException` with
+  `gap.provider-algorithm-missing` where the JDK has none of that name. (2) A provider that
+  registers algorithms with `putService` instead of table entries has no algorithms (the
+  call is `policy.blocked`), and `provider.getService(...)` on a sample's provider is null.
+  BouncyCastle and other libraries that fill the table with `put` are not affected.
+  (3) With no provider named, `Signature.getInstance("SHA256withECDSA")` or a `Cipher` is
+  the JDK's whenever the JDK has the name; a real JVM picks the provider by the key at
+  `init`, so a key object of the sample's provider (BouncyCastle's `ECDSA` key) is then
+  refused with InvalidKeyException where a real run goes on. Naming the provider avoids it.
+  (4) A table entry whose class is the JDK's own (`sun.security.provider.MD5`) gives
+  NoSuchAlgorithmException; a real JVM constructs it.
+- **Evidence:** Probes of 30 December 2026 with bcprov-jdk15on 1.70 on `classpath`.
+  (2) A guest provider calling `putService(new Provider.Service(this, "MessageDigest", "ZZ",
+  ...))`, then `MessageDigest.getInstance("ZZ", provider)`: real 'putService = 9', emulator
+  'putService ! NoSuchAlgorithmException: no such algorithm: ZZ for provider Svc' and
+  policy.blocked for `Provider$Service.<init>` and `Provider.putService`;
+  `Security.getProvider("BC").getService("MessageDigest", "RIPEMD160") != null`: real true,
+  emulator false. (3) A key pair from `KeyPairGenerator.getInstance("ECDSA", "BC")` given to
+  `Signature.getInstance("SHA256withECDSA")`: real signs, emulator 'InvalidKeyException: Not
+  an EC key: ECDSA'. (4) A guest provider with `put("MessageDigest.JdkMd",
+  "sun.security.provider.MD5")`: real 'jdk md class = 5d41402abc4b2a76b9719d911017c592',
+  emulator 'jdk md class ! NoSuchAlgorithmException: no such algorithm: JdkMd for provider
+  Mine'. (1) follows from the code (`InertObjectStubs.OWN_ENGINES`):
+  `SecureRandom.getInstance("DEFAULT", "BC")` gives a generator in both, the emulator's
+  being its own seeded one.
+- **Fix:** (1) Add the engine to `OWN_ENGINES` one at a time: a provider's random source
+  must draw from `environment.randomSeed` (RandomStubs) and a TLS context must end at the
+  simulated sockets, so each needs its own check. (2) Let `putService` on a
+  `SimGuestProvider` write the service's type, algorithm, class name and aliases into the
+  table (a stub on `Provider$Service.<init>` must keep the aliases, which the JDK hides),
+  and for a guest `Service` subclass call its `newInstance` in the interpreter from the
+  lookup in `OwnProviders.ownEngine`. `SimGuestProvider.getService` must stay final and
+  answer the JDK nothing. (3) Where a JDK engine made without a provider throws
+  InvalidKeyException at `init` for a key that is a guest object, make the engine again from
+  the registered provider that has the algorithm. (4) Leave as it is: constructing a JDK
+  class by a name the sample chose is the route the CHANGELOG records as closed.
 
 ### 54. Smaller stubs missing: System.setOut/setErr/setIn ignored, some management beans and FileDescriptor members
 

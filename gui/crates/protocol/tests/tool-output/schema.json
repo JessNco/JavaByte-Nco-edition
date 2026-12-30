@@ -215,6 +215,12 @@
     "default" : [ ],
     "description" : "Options the Java process appears to have been started with, as RuntimeMXBean.getInputArguments reports. Anti-debugging checks look for -agentlib:jdwp or -javaagent here."
   }, {
+    "path" : "environment.providerCode",
+    "type" : "string",
+    "default" : "jdk",
+    "allowed" : [ "jdk", "own" ],
+    "description" : "Whose code computes an algorithm the sample asks its own security provider for (a bundled BouncyCastle). jdk: the JDK's where the JDK has the algorithm, which is fast, and the provider's own otherwise. own: the provider's own wherever it has one, run in the emulator, which is slow for large data."
+  }, {
     "path" : "environment.builtInCommands",
     "type" : "boolean",
     "default" : true,

@@ -54,6 +54,19 @@ public class SimGuestProvider extends Provider {
         return givenName;
     }
 
+    /**
+     * The value the provider's table holds under a key, read as data: the JDK's own
+     * {@code get}, whatever the sample's class overrides.
+     */
+    public final Object tableValue(String key) {
+        return super.get(key);
+    }
+
+    /** The keys of the provider's table at this moment, read as data like {@link #tableValue}. */
+    public final java.util.List<Object> tableKeys() {
+        return java.util.List.copyOf(super.keySet());
+    }
+
     /** Nothing: the JDK must find no class to construct here. Final, so no subclass can change that. */
     @Override
     public final Service getService(String type, String algorithm) {

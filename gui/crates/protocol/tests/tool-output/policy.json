@@ -1000,6 +1000,46 @@
     "section" : "cryptography",
     "note" : "java.security is listed class by class rather than as a tree. The package also holds classes that fetch over the network (certificate revocation, domain key stores) or change JVM-wide state (provider registration), and a wildcard would let those in."
   }, {
+    "rule" : "java/security/MessageDigestSpi",
+    "allow" : true,
+    "section" : "cryptography",
+    "note" : "The classes a provider's own algorithms extend. They hold no code of their own; a sample's subclass runs in the interpreter, behind the JDK's engine object (see InertObjectStubs)."
+  }, {
+    "rule" : "java/security/SignatureSpi",
+    "allow" : true,
+    "section" : "cryptography",
+    "note" : "The classes a provider's own algorithms extend. They hold no code of their own; a sample's subclass runs in the interpreter, behind the JDK's engine object (see InertObjectStubs)."
+  }, {
+    "rule" : "java/security/KeyFactorySpi",
+    "allow" : true,
+    "section" : "cryptography",
+    "note" : "The classes a provider's own algorithms extend. They hold no code of their own; a sample's subclass runs in the interpreter, behind the JDK's engine object (see InertObjectStubs)."
+  }, {
+    "rule" : "java/security/KeyPairGeneratorSpi",
+    "allow" : true,
+    "section" : "cryptography",
+    "note" : "The classes a provider's own algorithms extend. They hold no code of their own; a sample's subclass runs in the interpreter, behind the JDK's engine object (see InertObjectStubs)."
+  }, {
+    "rule" : "java/security/AlgorithmParametersSpi",
+    "allow" : true,
+    "section" : "cryptography",
+    "note" : "The classes a provider's own algorithms extend. They hold no code of their own; a sample's subclass runs in the interpreter, behind the JDK's engine object (see InertObjectStubs)."
+  }, {
+    "rule" : "java/security/AlgorithmParameterGeneratorSpi",
+    "allow" : true,
+    "section" : "cryptography",
+    "note" : "The classes a provider's own algorithms extend. They hold no code of their own; a sample's subclass runs in the interpreter, behind the JDK's engine object (see InertObjectStubs)."
+  }, {
+    "rule" : "java/security/KeyStoreSpi",
+    "allow" : true,
+    "section" : "cryptography",
+    "note" : "The classes a provider's own algorithms extend. They hold no code of their own; a sample's subclass runs in the interpreter, behind the JDK's engine object (see InertObjectStubs)."
+  }, {
+    "rule" : "java/security/cert/CertificateFactorySpi",
+    "allow" : true,
+    "section" : "cryptography",
+    "note" : "The classes a provider's own algorithms extend. They hold no code of their own; a sample's subclass runs in the interpreter, behind the JDK's engine object (see InertObjectStubs)."
+  }, {
     "rule" : "java/security/Provider#getName,getVersion,getVersionStr,getInfo,isConfigured,toString,hashCode,equals",
     "allow" : true,
     "section" : "cryptography",

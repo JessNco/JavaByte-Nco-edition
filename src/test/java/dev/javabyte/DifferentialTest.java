@@ -195,6 +195,38 @@ class DifferentialTest {
         assertEquals("supplied", expected.get(expected.size() - 1), "fixture self-check");
     }
 
+    /**
+     * A provider with algorithms of its own (a digest, a cipher, a MAC and a signature no JDK
+     * has): the sample's implementations run behind the JDK's engine objects, found by name,
+     * alias, transformation, provider object and with no provider named, and fail as on a real
+     * JVM where the class cannot be constructed or is of another kind.
+     */
+    @Test
+    void aProvidersOwnAlgorithmsMatchRealJvm() throws Exception {
+        List<String> expected = Fixtures.realOutput(dev.javabyte.guest.OwnAlgorithms.class);
+        dev.javabyte.config.EmulatorConfig config = Fixtures.config(Fixtures.jar(temp, Map.of(), dev.javabyte.guest.OwnAlgorithms.class));
+        Report report = Fixtures.run(config);
+        // By default the JDK answers for a name it has too, here MD5; that one line differs.
+        java.util.function.Predicate<String> standardName = line -> line.startsWith("standard name");
+        assertEquals(String.join("\n", expected.stream().filter(standardName.negate()).toList()),
+                String.join("\n", Fixtures.stdout(report).stream().filter(standardName.negate()).toList()), Fixtures.outcomes(report));
+        assertEquals(1, report.events().byCategory("gap").size(), "only the MD5 the JDK answered: " + report.events().byCategory("gap"));
+        assertEquals("provider-substituted", report.events().byCategory("gap").get(0).action());
+
+        config.environment.providerCode = "own";
+        Report own = Fixtures.run(config);
+        assertEquals(String.join("\n", expected), String.join("\n", Fixtures.stdout(own)), Fixtures.outcomes(own));
+        assertEquals(List.of(), own.events().byCategory("gap"), "no emulation gaps expected");
+
+        // Fixture self-check: the lines that show the cases really ran on the real JVM.
+        for (String line : List.of("digest by name = 6214 XOR2 Homemade 2 true", "digest with no provider named = 6214 Homemade",
+                "cipher by name = 6f626b6b68 hello XorC Homemade none/none", "signature = 19 true false Homemade",
+                "constructor that fails ! java.security.NoSuchAlgorithmException caused by java.lang.IllegalStateException",
+                "standard name, the provider's own = 6214", "after removal ! java.security.NoSuchAlgorithmException")) {
+            assertTrue(expected.contains(line), "fixture self-check, missing \"" + line + "\": " + expected);
+        }
+    }
+
     /** On the Java 8 profile the sample sees no cause, as on a real Java 8, but the report still says what failed and where. */
     @Test
     void reportSaysWhereAFailedInitialiserFailed() throws Exception {

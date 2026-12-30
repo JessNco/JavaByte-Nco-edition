@@ -300,6 +300,7 @@
       "screenHeight" : 1080,
       "processId" : 6732,
       "jvmArguments" : [ ],
+      "providerCode" : "jdk",
       "builtInCommands" : true
     },
     "network" : {

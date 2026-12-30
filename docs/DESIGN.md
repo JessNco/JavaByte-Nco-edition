@@ -279,6 +279,12 @@ where no stub sees the call. These are made inert at creation:
   `sameFile` never resolve a host name, and which refuses to open a connection;
 - every security provider the guest can reach is a private copy (`SimProvider`), whose services
   always come from the real provider;
+- a sample's own provider (a bundled BouncyCastle) is built on `SimGuestProvider`, which keeps
+  its table as data and answers the JDK nothing. Where its own code is to compute an algorithm,
+  the JDK's `getInstance` is given a `SimSpiProvider` made for that request, whose services
+  return an object the interpreter built from one of the sample's classes: the JDK wraps it in
+  its `Cipher` or `MessageDigest` as on a real machine, and never loads or constructs a class
+  the sample's table names;
 - `new URLClassLoader` yields `SimURLClassLoader`, which only remembers its URLs, and
   `new SecureClassLoader` yields `SimSecureClassLoader`;
 - a sample's own subclass of `ClassLoader`, `SecureClassLoader` or `URLClassLoader` is built on

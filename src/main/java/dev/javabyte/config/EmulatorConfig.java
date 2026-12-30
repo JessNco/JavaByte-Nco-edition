@@ -191,6 +191,12 @@ public final class EmulatorConfig {
                 + "Anti-debugging checks look for -agentlib:jdwp or -javaagent here.")
         public List<String> jvmArguments = new ArrayList<>();
 
+        @ConfigDoc(value = "Whose code computes an algorithm the sample asks its own security provider for (a bundled "
+                + "BouncyCastle). jdk: the JDK's where the JDK has the algorithm, which is fast, and the provider's own "
+                + "otherwise. own: the provider's own wherever it has one, run in the emulator, which is slow for large data.",
+                allowed = {"jdk", "own"})
+        public String providerCode = "jdk";
+
         @ConfigDoc("Answer common system commands (whoami, hostname, tasklist, wmic, systeminfo, ipconfig and others) from the "
                 + "pretend machine when no processes rule matches. Off means such commands print nothing.")
         public boolean builtInCommands = true;

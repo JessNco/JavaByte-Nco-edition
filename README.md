@@ -221,7 +221,8 @@ are in [docs/SELFTEST.md](docs/SELFTEST.md); the expectations are executable, se
   `NoClassDefFoundError` around the reference, which is how a library tests for an optional
   dependency: it gets the error, as on a real JVM.
 - **No GUI.** AWT and Swing are blocked; calls are reported.
-- **Deserialization is filtered** to value types and cryptographic keys.
+- **Deserialization is filtered** to value types, cryptographic keys and the sample's own
+  classes, which are interpreted like the rest of it.
 - **Nested archives** (a jar inside a jar) are not mounted automatically.
 - **Some network APIs are not simulated.** UDP, WebSocket and accepting connections on a
   listening socket are blocked and reported. `HttpURLConnection`, `java.net.http.HttpClient`

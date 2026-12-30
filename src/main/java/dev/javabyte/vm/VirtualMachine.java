@@ -492,6 +492,12 @@ public final class VirtualMachine {
     /** What newer JDKs append to a cast failure: the module and loader of both classes. */
     private static final java.util.regex.Pattern MODULE_NOTE = java.util.regex.Pattern.compile(" \\(.* (is|are) in .*\\)$");
 
+    /** What stands in a message for an emulator class name: the sample's class if it is that class's shell, else Object. */
+    private String guestNameFor(java.util.regex.MatchResult emulatorName) {
+        GuestClass guest = shells.guestNamed(emulatorName.group());
+        return java.util.regex.Matcher.quoteReplacement(guest == null ? "java.lang.Object" : guest.dottedName());
+    }
+
     /**
      * The exception to show the sample in place of one whose message, or whose cause's, names a
      * class of the emulator. JDK code that is handed one of the emulator's stand-ins says so
@@ -511,7 +517,7 @@ public final class VirtualMachine {
         if (!named && cleanCause == cause) {
             return throwable;
         }
-        String shown = named ? MODULE_NOTE.matcher(EMULATOR_NAME.matcher(message).replaceAll("java.lang.Object")).replaceFirst("") : message;
+        String shown = named ? MODULE_NOTE.matcher(EMULATOR_NAME.matcher(message).replaceAll(this::guestNameFor)).replaceFirst("") : message;
         try {
             Throwable copy = shown == null ? throwable.getClass().getConstructor().newInstance()
                     : throwable.getClass().getConstructor(String.class).newInstance(shown);

@@ -11,8 +11,9 @@ import java.util.Set;
  * blocking it outright stops many of them early. Allowing it unfiltered would be dangerous:
  * the data is attacker-controlled, and deserialization "gadget" classes in the JDK or on the
  * emulator's class path can turn a byte stream into network access or code execution. A
- * JVM-wide filter resolves this: strings, numbers, dates and plain collections may be read;
- * every other class is rejected and reported.
+ * JVM-wide filter resolves this: strings, numbers, dates and plain collections may be read,
+ * and the sample's own classes, which are interpreted like the rest of it; every other class
+ * is rejected and reported.
  *
  * <p>The JVM-wide filter is the fallback. A filter factory makes the same guard every stream's
  * own filter as well, because the JDK asks a stream's filter first and takes its "allowed" as
@@ -41,7 +42,12 @@ public final class SerializationGuard {
             // Serialized cryptographic keys: samples ship the key that unlocks their config.
             // Reading one only rebuilds key material through KeyFactory, which is pure computation.
             "java.security.KeyRep", "java.security.KeyRep$Type", "javax.crypto.spec.SecretKeySpec",
-            "javax.crypto.SealedObject", "java.security.KeyPair");
+            "javax.crypto.SealedObject", "java.security.KeyPair",
+            // The list Arrays.asList gives, and what every serialized exception consists of
+            // (a sample's own exception class extends these): all plain data.
+            "java.util.Arrays$ArrayList", "java.util.Collections$EmptyList", "java.lang.Throwable",
+            "java.lang.Exception", "java.lang.RuntimeException", "java.lang.Error", "java.io.IOException",
+            "java.lang.StackTraceElement");
 
     /**
      * JDK-internal key implementations, which older samples serialize directly instead of
@@ -84,6 +90,28 @@ public final class SerializationGuard {
     /** The one filter: JVM-wide, and every stream's own; see {@link #install}. */
     private static final ObjectInputFilter GUARD = SerializationGuard::check;
 
+    /**
+     * Deserialization creates an object by running the no-argument constructor of its nearest
+     * superclass that is not serializable. For one of the sample's classes that is JDK code
+     * the sample chose by naming a superclass, so it runs only if policy lets the sample call
+     * that constructor itself.
+     */
+    private static boolean constructorAllowed(VirtualMachine vm, Class<?> shell) {
+        Class<?> first = shell;
+        while (first != null && (java.io.Serializable.class.isAssignableFrom(first) || vm.shells.guestFor(first) != null)) {
+            first = first.getSuperclass();
+        }
+        if (first == null || first == Object.class || first.getName().startsWith("dev.javabyte.env.")) {
+            return true; // nothing runs, or a simulated base, which is the emulator's own code
+        }
+        String owner = first.getName().replace('.', '/');
+        if (vm.policy.allows(owner, "<init>", "()V")) {
+            return true;
+        }
+        vm.router.blocked(owner, "<init>", "()V", "constructor");
+        return false;
+    }
+
     private static ObjectInputFilter.Status check(ObjectInputFilter.FilterInfo info) {
         if (info.arrayLength() > MAX_ARRAY_LENGTH || info.depth() > MAX_DEPTH || info.references() > MAX_REFERENCES) {
             return ObjectInputFilter.Status.REJECTED;
@@ -100,6 +128,12 @@ public final class SerializationGuard {
             return ObjectInputFilter.Status.ALLOWED;
         }
         VirtualMachine vm = VirtualMachine.current();
+        if (vm != null && vm.shells.guestFor(type) != null) {
+            // One of the sample's own classes, as the generated class that stands for it. It
+            // holds none of the JDK's code beyond its JDK superclass, and that superclass,
+            // when the stream names it, is judged here like any other class.
+            return constructorAllowed(vm, type) ? ObjectInputFilter.Status.ALLOWED : ObjectInputFilter.Status.REJECTED;
+        }
         if (vm != null) {
             vm.events.addOnce("deserialize:" + type.getName(), "policy", "blocked",
                     "kind", "deserialization", "member", type.getName());

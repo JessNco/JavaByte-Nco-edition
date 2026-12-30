@@ -59,7 +59,7 @@ been fixed: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 2
 | 47 | ReentrantLock + Condition.await() never releases the lock: the signalling thread blocks for ever | Occasional | medium |
 | 49 | A guest subclass of ThreadPoolExecutor silently drops its tasks; ThreadFactory arguments are ignored | Occasional | medium |
 | 50 | Small thread and loader fidelity differences a sample can observe | Occasional | medium |
-| 51 | Serializing a sample's own objects fails with NotSerializableException: dev.javabyte.model.InstanceState | Occasional | large |
+| 51 | Serialization of a sample's own objects: classes with serialPersistentFields, sample classes built on JDK classes outside the safe list, and the tool's stand-ins inside an object | Occasional | medium |
 | 52 | Arrays of sample classes are indistinguishable Object[]: reflection lookup with a sample-array parameter fails, instanceof/casts always pass | Occasional | large |
 | 53 | The code of a sample's own JCE provider (bundled BouncyCastle) is not run: algorithms the JDK lacks fail, and a provider's own algorithms do not exist | Occasional | large |
 | 54 | Smaller stubs missing: System.setOut/setErr/setIn ignored, some management beans and FileDescriptor members | Rare | small |
@@ -270,12 +270,35 @@ been fixed: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 2
 - **Evidence:** Probes src/P02.java, P05.java, P26b.java, P21.java, P03.java, P11.java, P23.java, P13.java, P22.java. Real vs emulator: '7 state=WAITING / 7b state=BLOCKED / 7c state=TIMED_WAITING' vs RUNNABLE three times; 'holdsLock unheld=false' vs true; 'IMSE notify / IMSE wait' vs 'notify without monitor OK?! / wait without monitor OK?!'; P26b real never prints the line after join (hangs), emulator prints 'UNREACHABLE on a real JVM'; 'ctx swap = true', 'ctx inherited by new thread = true' vs false/false; 'restart ITSE' vs 'restart ok'; P11 emulator prints 'DAEMON finished - must not print'; P23 emulator 'manifest attr via URL = null' (the dropped jar's manifest has X-Config); P13 emulator 'no BASE64Encoder java.lang.ClassNotFoundException', 'no jaxb java.lang.ClassNotFoundException' while SystemStubs.java:234-250 simulates both;
 - **Fix:** Mostly as proposed (states from the carrier's wait kind; real monitor ownership for holdsLock and IllegalMonitorStateException; per-thread context loader inherited at start; IllegalThreadStateException on a second start; modelled classes for the Java 8 look-alikes in Class.forName, limited to profiles before Java 9/11; direct LambdaMetafactory/altMetafactory and StringConcatFactory calls routed to the IndyLinker path). Two corrections. (1) Do not make drain() skip unfinished daemon carriers: for 'type: method' and clinit-sweep entry points the host application would keep running, and daemon threads and timers are where much malware does its work, so skipping loses behaviour; keep running them and record a lifecycle event that the JVM would have exited at that point (or make it an option that applies only to a 'main' entry).
 
-### 51. Serializing a sample's own objects fails with NotSerializableException: dev.javabyte.model.InstanceState
+### 51. Serialization of a sample's own objects: classes with serialPersistentFields, sample classes built on JDK classes outside the safe list, and the tool's stand-ins inside an object
 
-- **Size:** large
-- **What an analyst loses:** Sample stops early and the emulator is detectable. RATs that exchange packet objects with ObjectOutputStream over a socket, or save their config object to disk, get an exception on the first writeObject; the bytes that do reach net.send contain emulator class names. Only guest enums and JDK types serialize. (README documents the deserialization filter, not this.)
-- **Evidence:** Probes P13.java and src/P20.java; real comparison src/R1.java prints 'ser ok 4'. Emulator: 'ser plain guest ! java.io.NotSerializableException: dev.javabyte.model.InstanceState', same for a list of guest objects, a guest array, writeUnshared, a class with writeObject/readObject/readResolve and Externalizable (P13 'ser file'); 'ser guest enum = 89' works. net.send to 198.51.100.20:4444 preview: '\\xac\\xed\\x00\\x05t\\x00\\x0chello-stringsr\\x00%dev.javabyte.shell.gen.P20$Pkt$Shell2...javabyte$stateFieldt\\x00"Ldev/javabyte/model/InstanceState;xp{sr\\x00 java.io.NotSerializa...'. Reading back a serialized guest object gives ClassNotFoundException: P20$Plain.
-- **Fix:** The direction is right (a custom writer; the real ObjectOutputStream cannot emit guest class descriptors because it derives them from the host shell class), with these constraints. (1) Substitute a simulated stream when the guest constructs ObjectOutputStream/ObjectInputStream. Emit the standard stream format using the guest class name, its serialVersionUID (declared or computed from guest metadata), non-transient fields from InstanceState, and the superclass chain. Invoke guest writeObject/readObject/writeReplace/readResolve/writeExternal/readExternal through the interpreter. Delegate JDK value objects inside the graph to a real nested ObjectOutputStream, or encode them from their real ObjectStreamClass. (2) On the read side, resolve only classes present in the sample or classpath as guest classes and create them without running constructors.
+- **Narrowed on 30 December 2026:** `ObjectOutputStream` and `ObjectInputStream` now write and
+  read the sample's own objects. The streams are the JDK's own
+  (`dev.javabyte.env.SimObjectOutputStream`, `SimObjectInputStream`); the generated class
+  behind a serializable sample class carries that class's serialized form
+  (`dev.javabyte.shell.ShellSerial`). Compared with a real JVM byte for byte
+  (`guest/Serialized`): plain classes with every field type, a superclass that is not
+  serializable, cycles, enums, `writeObject`/`readObject`, `writeReplace`/`readResolve`,
+  `Externalizable`, subclasses of `ArrayList` and `Exception`, objects inside JDK collections,
+  `reset` and `writeUnshared`, a sample's subclasses of the two streams, and streams that do
+  not fit the class. What a sample sends to its server names its own classes
+  (`net.send`), and a reply fed through `network.sockets` is read. What is left:
+- **Size:** medium
+- **What an analyst loses:** Sample stops early in these cases. (1) A class that declares
+  `serialPersistentFields`, or two fields of one name (an obfuscator's doing), is refused with
+  NotSerializableException under its own name and `gap.unsupported`. (2) A sample class that
+  extends a serializable JDK class the deserialization guard does not list (`PriorityQueue`,
+  an exception class other than `Exception`, `RuntimeException`, `Error`, `IOException`) is
+  written correctly but refused when read (`policy.blocked`, `kind: deserialization`).
+  (3) One of the tool's stand-ins inside the object (a `File`, which here is
+  `dev.javabyte.env.SimFile`) is written under the tool's class name, which shows in the bytes
+  sent. (4) A serializable lambda or a dynamic proxy of a sample interface is refused. Smaller
+  differences: an array of a sample class is written as `Object[]` (entry 52); a serialized
+  exception carries the emulator's stack trace (entry 55); `ObjectStreamClass.toString()`
+  reached through string concatenation shows the generated class's name; a `writeReplace` or
+  `readResolve` with package access is inherited by subclasses in other packages too.
+- **Evidence:** Probes of 30 December 2026 (S1, S5). Real 'fields bytes 70 aced0005737200095331244669656c6473...', emulator 'fields write ! java.io.NotSerializableException: S1$Fields' with gap.unsupported; real 'queue a 1', emulator 'queue ! java.io.InvalidClassException' with policy.blocked {kind: deserialization, member: java.util.PriorityQueue}; real 'array bytes 103 ...[LS1$NoUid;...', emulator 'array bytes 111 ...[Ljava.lang.Object;...'.
+- **Fix:** (1) Give the shell a `serialPersistentFields` built from the sample's (its static initialiser makes `ObjectStreamField` objects, whose constructor policy blocks today: stub it, mapping a sample class to `Object`), and write the declared types from the sample's list. (2) Let the guard pass the JDK superclass of a sample class being read when policy lets the sample construct that class; the guard sees one class at a time, so the stream has to tell it which sample class is being bound (a per-thread note set in `SimObjectInputStream.resolveClass`). (3) In `SimObjectOutputStream.replaceObject`, exchange a stand-in for the JDK object it stands for where that object is plain data (`new File(path)`), and refuse the rest under the JDK class's name. Each needs the test at the top of `javabyte policy`.
 - **Also found as:** Serializing a sample's own objects fails: ObjectOutputStream.writeObject throws NotSerializableException naming emulator …; ObjectOutputStream cannot serialize guest objects (NotSerializableException: dev.javabyte.model.InstanceState) and leaks …
 
 ### 52. Arrays of sample classes are indistinguishable Object[]: reflection lookup with a sample-array parameter fails, instanceof/casts always pass

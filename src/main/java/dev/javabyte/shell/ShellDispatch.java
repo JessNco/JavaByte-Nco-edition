@@ -35,9 +35,26 @@ public final class ShellDispatch {
         CONSTRUCTING.get().pop();
     }
 
-    /** Called by a shell's {@code javabyte$state()} while its state field is still unset. */
+    /** The state of the innermost shell whose JDK superclass constructor is running, if any. */
     public static InstanceState constructingState() {
         return CONSTRUCTING.get().peek();
+    }
+
+    /**
+     * Called by a shell's {@code javabyte$state()} while its state field is still unset. The
+     * object is either under construction, in which case its state is on the stack above, or
+     * it was made by the JDK's deserialization, which runs no constructor of a serializable
+     * class; then it is given a state now (see {@link ShellSerial#adopt}).
+     */
+    public static InstanceState unboundState(Object self) {
+        Deque<InstanceState> constructing = CONSTRUCTING.get();
+        for (InstanceState state : constructing) {
+            if (state.type.shellClass == self.getClass()) {
+                return state;
+            }
+        }
+        InstanceState adopted = ShellSerial.adopt(self);
+        return adopted != null ? adopted : constructing.peek();
     }
 
     /**
@@ -67,10 +84,20 @@ public final class ShellDispatch {
         GuestMethod method = ((GuestInstance) self).javabyte$state().type.findVirtual(name, desc);
         Object[] args = new Object[hostArgs.length];
         for (int i = 0; i < args.length; i++) {
-            args[i] = Values.unbox(hostArgs[i], method.argTypes[i]);
+            // A shell class handed over by the JDK (ObjectOutputStream.annotateClass) is,
+            // to the sample, its own class.
+            dev.javabyte.model.GuestClass shown = hostArgs[i] instanceof Class<?> cls ? vm.shells.guestFor(cls) : null;
+            args[i] = shown != null ? shown : Values.unbox(hostArgs[i], method.argTypes[i]);
         }
         try {
-            return vm.router.callGuest(method, self, args);
+            Object result = vm.router.callGuest(method, self, args);
+            if (result instanceof dev.javabyte.model.GuestClass guest && desc.endsWith(")Ljava/lang/Class;")) {
+                // The JDK asked for a class (ObjectInputStream.resolveClass) and the sample
+                // answered with one of its own: the nearest real class is its shell.
+                Class<?> shell = vm.shells.shellFor(guest);
+                return shell != null ? shell : Object.class;
+            }
+            return result;
         } catch (GuestThrow thrown) {
             // JDK code between here and the interpreter expects ordinary exceptions; the
             // bridge re-wraps whatever reaches it.

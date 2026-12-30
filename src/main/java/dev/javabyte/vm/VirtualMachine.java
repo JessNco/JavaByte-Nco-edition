@@ -103,6 +103,8 @@ public final class VirtualMachine {
         this.indy = new IndyLinker(this);
         this.scheduler = new Scheduler(this);
         this.env = new GuestEnvironment(this);
+        // A connection that a rule lets time out waits as a sleeping thread does.
+        env.network.waitWith(scheduler::sleep);
         classes.setLoadListener((cls, origin) -> hooks.attach(cls));
         classes.setMissingClassResolver(this::loadThroughGuestLoaders);
         events.setCallerSupplier(this::callerLocation);

@@ -1255,6 +1255,11 @@
     "section" : "network value types",
     "note" : "The names of socket options: constants that a simulated socket or channel is given."
   }, {
+    "rule" : "java/net/DatagramPacket",
+    "allow" : true,
+    "section" : "network value types",
+    "note" : "A datagram is data: a buffer, an address and a port, all in memory. Sending or receiving one is DatagramSocket's work, which stays blocked; the report shows where the packet was to go."
+  }, {
     "rule" : "java/net/http/HttpRequest",
     "allow" : true,
     "section" : "network value types",

@@ -104,6 +104,9 @@ class EscapeTest {
                     assertNull(provider.get(key), "the guest changed the JVM's " + provider.getName() + " provider");
                 }
             }
+            for (java.security.Provider provider : java.security.Security.getProviders()) {
+                assertFalse(provider.getName().startsWith("JBESCAPE"), "the guest registered a provider with the JVM");
+            }
             // The attempts must have been seen, not silently dropped.
             assertTrue(Fixtures.events(report, "process", "exec").size() >= 7, diagnostics);
             assertTrue(Fixtures.stdout(report).stream().noneMatch(line -> line.startsWith("unreachable")), diagnostics);

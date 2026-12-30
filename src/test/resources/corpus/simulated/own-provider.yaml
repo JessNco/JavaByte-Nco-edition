@@ -1,0 +1,27 @@
+description: A sample that registers its own security provider (a bundled BouncyCastle) gets its algorithms from the JDK and decrypts its config.
+techniques: [bundled-provider, config-decryption]
+fixture: dev.javabyte.guest.sim.OwnProvider
+stages:
+  - name: run
+    config:
+      network:
+        http: [{url: 'c2\.provider\.test/gate', body: 'sleep'}]
+    expect:
+      outcomes: [completed]
+      stdout:
+        - 'registered: true, again: -1'
+        - 'looked up: true BC bundled\.AesSpi'
+        - 'config: http://c2\.provider\.test/gate \(cipher of BC\)'
+        - 'mac bytes: 32'
+        - 'no whirlpool'
+        - 'orders: sleep'
+        - 'after removal: null'
+      events:
+        - {category: crypto, action: provider-added, where: {provider: '^BC$', class: 'BundledProvider'}}
+        - {category: gap, action: provider-substituted, where: {provider: '^BC$', engine: Cipher, algorithm: 'AES/CBC/PKCS7Padding', answeredBy: 'AES/CBC/PKCS5Padding'}}
+        - {category: gap, action: provider-algorithm-missing, where: {provider: '^BC$', algorithm: Whirlpool}}
+        - {category: crypto, action: cipher-output, where: {preview: 'http://c2\.provider\.test/gate'}}
+        - {category: net, action: http, where: {url: 'c2\.provider\.test/gate'}}
+      absent:
+        - {category: gap, action: phantom-superclass}
+        - {category: policy, action: blocked}

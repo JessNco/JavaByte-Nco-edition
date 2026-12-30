@@ -38,7 +38,7 @@ public final class SimHttpConnection extends HttpsURLConnection {
         super(url);
         setInstanceFollowRedirects(network.followRedirects);
         // The JDK's connected flag is set by connect() or the exchange, whichever comes first.
-        this.exchange = new Exchange(url, network, () -> connected = true, new Redirected() {
+        this.exchange = new Exchange(url, network, this::getConnectTimeout, () -> connected = true, new Redirected() {
             @Override public boolean follows() { return getInstanceFollowRedirects() && !streams(); }
             @Override public void moved(URL to, String newMethod) { SimHttpConnection.this.url = to; method = newMethod; }
         });
@@ -106,7 +106,7 @@ public final class SimHttpConnection extends HttpsURLConnection {
             super(url);
             setInstanceFollowRedirects(network.followRedirects);
             // The JDK's connected flag is set by connect() or the exchange, whichever comes first.
-            this.exchange = new Exchange(url, network, () -> connected = true, new Redirected() {
+            this.exchange = new Exchange(url, network, this::getConnectTimeout, () -> connected = true, new Redirected() {
                 @Override public boolean follows() { return getInstanceFollowRedirects() && !streams(); }
                 @Override public void moved(URL to, String newMethod) { Plain.this.url = to; method = newMethod; }
             });
@@ -170,12 +170,16 @@ public final class SimHttpConnection extends HttpsURLConnection {
         private final ByteArrayOutputStream requestBody = new ByteArrayOutputStream();
         private final Map<String, String> requestHeaders = new LinkedHashMap<>();
         private final Runnable onConnected;
+        /** The connection's connect timeout in milliseconds, 0 for none; it lives in the JDK superclass. */
+        private final java.util.function.IntSupplier connectTimeout;
         private NetworkSimulator.HttpResponse response;
         /** True once {@code connect()} has succeeded on its own, before any exchange. */
         private boolean opened;
 
         /** @param onConnected run once the exchange has happened, to set the connection's state */
-        Exchange(URL url, NetworkSimulator network, Runnable onConnected, Redirected redirected) {
+        Exchange(URL url, NetworkSimulator network, java.util.function.IntSupplier connectTimeout, Runnable onConnected,
+                Redirected redirected) {
+            this.connectTimeout = connectTimeout;
             this.url = url;
             this.redirected = redirected;
             this.network = network;
@@ -195,7 +199,7 @@ public final class SimHttpConnection extends HttpsURLConnection {
             if (response != null || opened) {
                 return;
             }
-            network.httpConnect(method.get(), url.toString());
+            network.httpConnect(method.get(), url.toString(), connectTimeout.getAsInt());
             opened = true;
             onConnected.run();
             // If no response is ever asked for, the end of the run still shows what was built.
@@ -218,7 +222,7 @@ public final class SimHttpConnection extends HttpsURLConnection {
                 String sent = effective(method);
                 byte[] body = requestBody.toByteArray();
                 Map<String, String> headers = requestHeaders;
-                response = network.http(sent, url.toString(), headers, body);
+                response = network.http(sent, url.toString(), headers, body, connectTimeout.getAsInt(), false);
                 // Each hop is a request of its own through the simulator, so the report shows
                 // the whole chain and a rule can answer any step of it.
                 for (int hops = 0; hops < MAX_REDIRECTS && redirected.follows(); hops++) {
@@ -236,7 +240,7 @@ public final class SimHttpConnection extends HttpsURLConnection {
                     }
                     url = target;
                     redirected.moved(target, sent);
-                    response = network.http(sent, target.toString(), headers, body);
+                    response = network.http(sent, target.toString(), headers, body, connectTimeout.getAsInt(), false);
                 }
                 onConnected.run();
             }

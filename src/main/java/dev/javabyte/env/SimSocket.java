@@ -54,10 +54,17 @@ public final class SimSocket extends Socket {
 
     /** Connects to a host given by name or literal address. */
     public void connectTo(String host, int port) throws IOException {
-        this.address = network.resolve(host);
+        connectTo(host, port, 0);
+    }
+
+    /** Connects with a connect timeout in milliseconds, 0 for none: how long a silent host is waited for. */
+    private void connectTo(String host, int port, int timeout) throws IOException {
+        InetAddress resolved = network.resolve(host);
+        byte[] reply = network.connect(host, port, timeout);
+        this.address = resolved;
         this.port = port;
         this.endpoint = host + ':' + port;
-        this.received = new ByteArrayInputStream(network.connect(host, port));
+        this.received = new ByteArrayInputStream(reply);
         this.connected = true;
     }
 
@@ -69,7 +76,7 @@ public final class SimSocket extends Socket {
     @Override
     public void connect(SocketAddress remote, int timeout) throws IOException {
         InetSocketAddress target = (InetSocketAddress) remote;
-        connectTo(target.getHostString(), target.getPort());
+        connectTo(target.getHostString(), target.getPort(), timeout);
     }
 
     @Override public void bind(SocketAddress local) { }

@@ -308,6 +308,7 @@
       "http" : [ ],
       "sockets" : [ ],
       "dns" : { },
+      "unknownHosts" : "resolve",
       "defaultAddress" : "203.0.113.10",
       "localAddress" : "192.168.1.23",
       "macAddress" : "D4:BE:D9:5E:3A:9C"

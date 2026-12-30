@@ -269,6 +269,12 @@
     "type" : "string",
     "description" : "A real file on this computer whose content is the answer's body."
   }, {
+    "path" : "network.http[].fail",
+    "type" : "string",
+    "default" : "none",
+    "allowed" : [ "none", "refused", "timeout" ],
+    "description" : "Makes the server unreachable instead of answering. none: it answers. refused: the connection is refused at once. timeout: nothing answers, and the sample waits out its connect timeout in pretend time."
+  }, {
     "path" : "network.sockets",
     "type" : "list",
     "element" : "object",
@@ -291,11 +297,23 @@
     "type" : "string",
     "description" : "A real file on this computer whose content is sent back."
   }, {
+    "path" : "network.sockets[].fail",
+    "type" : "string",
+    "default" : "none",
+    "allowed" : [ "none", "refused", "timeout" ],
+    "description" : "Makes the connection fail instead of opening. none: it opens. refused: it is refused at once. timeout: nothing answers, and the sample waits out its connect timeout in pretend time."
+  }, {
     "path" : "network.dns",
     "type" : "map",
     "element" : "string",
     "default" : { },
-    "description" : "Host names and the addresses they look up to. Other names get the default address."
+    "description" : "Host names and the addresses they look up to, or the word none for a name that does not exist. A key that starts with *. covers every name under that domain. Other names follow unknownHosts."
+  }, {
+    "path" : "network.unknownHosts",
+    "type" : "string",
+    "default" : "resolve",
+    "allowed" : [ "resolve", "fail" ],
+    "description" : "What a host name not listed under dns does. resolve: it looks up to the default address. fail: it does not exist, as a made-up name does not on a real network."
   }, {
     "path" : "network.defaultAddress",
     "type" : "string",

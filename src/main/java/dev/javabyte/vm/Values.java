@@ -210,7 +210,44 @@ public final class Values {
         if (value instanceof char[] chars) {
             return "char[" + chars.length + "]\"" + truncate(new String(chars), max) + '"';
         }
-        return describe(value);
+        String network = describeNetworkValue(value, max);
+        return network != null ? network : describe(value);
+    }
+
+    /**
+     * Where a refused network call was to go and what it was to carry: addresses, socket
+     * addresses, datagrams and byte buffers, or null for anything else. Only objects of the
+     * JDK's own final classes are read, and only through accessors that return what the object
+     * holds: never a name lookup ({@code getHostName}), never code of the sample.
+     */
+    private static String describeNetworkValue(Object value, int max) {
+        if (value instanceof java.net.InetAddress address
+                && (value.getClass() == java.net.Inet4Address.class || value.getClass() == java.net.Inet6Address.class)) {
+            String name = dev.javabyte.env.NetworkSimulator.nameOf(address);
+            String literal = address.getHostAddress();
+            return truncate(name.equals(literal) ? literal : name + '/' + literal, max);
+        }
+        if (value != null && value.getClass() == java.net.InetSocketAddress.class) {
+            java.net.InetSocketAddress socket = (java.net.InetSocketAddress) value;
+            return truncate(socket.getHostString() + ':' + socket.getPort(), max);
+        }
+        if (value instanceof java.net.DatagramPacket packet) {
+            byte[] data = packet.getData();
+            int offset = Math.min(packet.getOffset(), data.length);
+            int length = Math.min(packet.getLength(), data.length - offset);
+            java.net.InetAddress to = packet.getAddress();
+            return "DatagramPacket{" + (to == null ? "" : "to " + describeNetworkValue(to, max) + ':' + packet.getPort() + ", ")
+                    + describeArgument(java.util.Arrays.copyOfRange(data, offset, offset + length), max) + '}';
+        }
+        if (value instanceof java.nio.ByteBuffer buffer) {
+            // A copy through a duplicate: the buffer's own position is the sample's to move.
+            java.nio.ByteBuffer view = buffer.duplicate();
+            byte[] bytes = new byte[Math.min(view.remaining(), Math.min(max, 256))];
+            view.get(bytes);
+            String content = preview(bytes, bytes.length);
+            return "ByteBuffer[" + buffer.remaining() + "]{" + content + (buffer.remaining() > bytes.length ? "..." : "") + '}';
+        }
+        return null;
     }
 
     /** The JDK's number classes whose {@code toString()} is known to be the JDK's own. */

@@ -158,13 +158,14 @@ itself is present at `samplePath`.
 | `remoteJars` | `off` | What a `jar:` link to an archive on a web server does; see below |
 | `http` | `[]` | Canned HTTP answers |
 | `sockets` | `[]` | Bytes a raw socket receives after connecting |
-| `dns` | `{}` | Host name to IPv4 address |
+| `dns` | `{}` | Host name to IPv4 address, or `none` for a name that does not exist |
+| `unknownHosts` | `resolve` | What a name not listed under `dns` does. `resolve`: it gets `defaultAddress`. `fail`: it does not exist |
 | `defaultAddress` | `203.0.113.10` | Address for unlisted names |
 | `localAddress` | `192.168.1.23` | The machine's own address; its router (gateway, DHCP and DNS) is .1 of the same /24 |
 | `macAddress` | `D4:BE:D9:5E:3A:9C` | Reported by network interface queries, ipconfig and getmac |
 
 `defaultAddress`, `localAddress` and every `dns` value must be IPv4 dotted quads (four parts,
-0-255). `macAddress` must be six two-digit hex octets separated by `:` or `-`. A run with any
+0-255); a `dns` value may also be the word `none`. `macAddress` must be six two-digit hex octets separated by `:` or `-`. A run with any
 other value stops before it starts, naming the key, and `javabyte validate` lists it.
 
 `remoteJars` decides what happens when the sample opens a link such as
@@ -235,6 +236,47 @@ an `HttpsURLConnection`, as on a real JVM.
 
 `sockets[]`: `endpoint` is a regular expression matched against `host:port`. Set one of `text`,
 `base64`, `file`. With no matching rule the peer sends nothing and reads reach end of stream.
+
+### Making single hosts fail
+
+By default every name resolves and every connection succeeds, so a sample with a list of
+servers stops at the first, and a sample that checks whether a nonsense name resolves (a
+real resolver says no) concludes it is being watched. Four settings change that for chosen
+hosts, all inside the simulation:
+
+- `dns: {primary.c2.test: none}`: the name does not exist. Lookups, sockets and web requests
+  to it fail with `UnknownHostException`, and the report has `net.dns` with
+  `result: no such name (network.dns)`. A key that starts with `*.` covers every name under
+  that domain (`'*.dyn.example': none`); a name's own entry wins over one for its domain.
+- `unknownHosts: fail`: every name without a `dns` entry does not exist. List the names
+  that should resolve under `dns`. This is the setting for a sample that generates names
+  until one resolves, or that tests the resolver with a made-up name.
+- `http[].fail` and `sockets[].fail`: the server is there but cannot be reached (the default,
+  `none`, lets it answer). `refused`
+  fails at once with `ConnectException: Connection refused`. `timeout` lets nothing answer:
+  the sample waits out its connect timeout in pretend time and gets
+  `SocketTimeoutException` (`HttpConnectTimeoutException` from `java.net.http`); with no
+  connect timeout it waits 21 seconds of pretend time and gets `ConnectException:
+  Connection timed out`. The wait counts as one sleep against `limits.maxSleeps`. A rule
+  with `fail` needs no body. The event (`net.http` or `net.connect`) has
+  `result: connection refused (network.http rule)` or `connection timed out (...)`, and for
+  a web request what the sample was about to send.
+
+```yaml
+network:
+  unknownHosts: fail
+  dns:
+    backup1.c2.test: 198.51.100.7
+    backup2.c2.test: 198.51.100.8
+  http:
+    - {url: 'backup1\.c2\.test', fail: timeout}
+    - {url: 'backup2\.c2\.test/gate', body: 'sleep 60'}
+  sockets:
+    - {endpoint: ':4444$', fail: refused}
+```
+
+A web request looks its host up only to see whether it exists; a host that does is not
+listed under `net.dns` for the request alone.
 
 TLS sockets and HTTPS use the same rules. No handshake takes place, so what the sample sends is
 recorded in clear.

@@ -1,6 +1,7 @@
 package dev.javabyte.stubs;
 
 import dev.javabyte.env.NetworkSimulator;
+import dev.javabyte.env.SimGuestProvider;
 import dev.javabyte.env.SimProvider;
 import dev.javabyte.env.SimTrustManagerFactory;
 import dev.javabyte.env.SimURLStreamHandler;
@@ -79,29 +80,196 @@ final class InertObjectStubs {
         });
         // One copy per real provider, so identity comparisons in the guest behave as on a real JVM.
         Map<Provider, SimProvider> copies = new IdentityHashMap<>();
-        stubs.on("java/security/Security", "getProvider", ctx -> guestProvider(vm, copies, (Provider) ctx.proceed()));
+        OwnProviders own = new OwnProviders(vm);
+        stubs.on("java/security/Security", "getProvider", ctx -> {
+            SimGuestProvider added = ctx.arg(0) instanceof String name ? own.named(name) : null;
+            return added != null ? added : guestProvider(vm, copies, (Provider) ctx.proceed());
+        });
         stubs.on("java/security/Security", "getProviders", ctx -> {
             Provider[] real = (Provider[]) ctx.proceed();
             if (real == null) {
                 return null;
             }
-            Provider[] copied = new Provider[real.length];
+            // The sample's own providers follow the JDK's in the plain list; a filtered list
+            // names algorithms, and theirs are not known to the JDK.
+            List<SimGuestProvider> added = ctx.argCount() == 0 ? own.all() : List.of();
+            Provider[] copied = new Provider[real.length + added.size()];
             for (int i = 0; i < real.length; i++) {
                 copied[i] = guestProvider(vm, copies, real[i]);
             }
+            for (int i = 0; i < added.size(); i++) {
+                copied[real.length + i] = added.get(i);
+            }
             return copied;
         });
+        stubs.on("java/security/Security", "addProvider", ctx -> ctx.arg(0) instanceof SimGuestProvider provider
+                ? own.add(provider, Security.getProviders().length) : refused(ctx));
+        stubs.on("java/security/Security", "insertProviderAt", ctx -> ctx.arg(0) instanceof SimGuestProvider provider
+                ? own.add(provider, Security.getProviders().length) : refused(ctx));
+        stubs.on("java/security/Security", "removeProvider", ctx -> {
+            if (ctx.arg(0) instanceof String name && own.remove(name)) {
+                return null;
+            }
+            return refused(ctx);
+        });
+        // A sample's own provider keeps its table as data (see SimGuestProvider), so the
+        // sample may write to it, as it may to its copy of a JDK provider. A real provider,
+        // were one ever in its hands, stays out of reach as the policy says.
+        for (String change : new String[] {"put", "putIfAbsent", "putAll", "remove", "clear", "setProperty", "replace"}) {
+            stubs.on("java/security/Provider", change, ctx -> ctx.receiver instanceof SimGuestProvider
+                    || ctx.receiver instanceof SimProvider ? ctx.proceed() : refused(ctx));
+        }
         for (String owner : PROVIDER_OWNERS) {
-            stubs.on(owner, "getProvider", ctx -> guestProvider(vm, copies, (Provider) ctx.proceed()));
+            stubs.on(owner, "getProvider", ctx -> {
+                Provider sample = own.providerOf(ctx.receiver);
+                return sample != null ? sample : guestProvider(vm, copies, (Provider) ctx.proceed());
+            });
             if (!owner.equals("java/security/Provider$Service")) {
-                stubs.on(owner, "getInstance", ctx -> engine(vm, ctx));
+                stubs.on(owner, "getInstance", ctx -> engine(vm, ctx, own));
             }
         }
-        stubs.on("javax/net/ssl/SSLContext", "getInstance", ctx -> engine(vm, ctx));
+        stubs.on("javax/net/ssl/SSLContext", "getInstance", ctx -> engine(vm, ctx, own));
         installTrustManagerFactory(vm, stubs, copies);
-        stubs.on("javax/crypto/KEM", "getInstance", ctx -> engine(vm, ctx));
+        stubs.on("javax/crypto/KEM", "getInstance", ctx -> engine(vm, ctx, own));
         // A builder opens its key store later, inside the JDK, where the stub above is not asked.
-        stubs.on("java/security/KeyStore$Builder", "newInstance", ctx -> engine(vm, ctx));
+        stubs.on("java/security/KeyStore$Builder", "newInstance", ctx -> engine(vm, ctx, own));
+    }
+
+    /** What the router does with a call the policy does not allow: reports it and answers with a neutral value. */
+    private static Object refused(CallContext ctx) {
+        return ctx.vm.router.blocked(ctx.owner, ctx.name, ctx.desc, "method", ctx.args);
+    }
+
+    // ------------------------------------------------------------------ the sample's own providers
+
+    /**
+     * The security providers the sample brought itself and registered, for one run: a bundled
+     * BouncyCastle in most samples. None is ever registered with the analysis JVM, and none
+     * of their code is asked for an algorithm. What the sample asks such a provider for is
+     * answered by the JDK's own implementation of the same algorithm, which computes the same
+     * result where both follow the same standard; where the JDK has none, the sample gets the
+     * {@code NoSuchAlgorithmException} of a provider without it. Both are reported as gaps,
+     * since neither is what the sample's provider would have run.
+     */
+    private static final class OwnProviders {
+        private final VirtualMachine vm;
+        private final List<SimGuestProvider> added = new java.util.ArrayList<>();
+        /** Which of the sample's providers each engine object was asked of, for {@code getProvider()}. */
+        private final Map<Object, SimGuestProvider> engines = new java.util.WeakHashMap<>();
+
+        OwnProviders(VirtualMachine vm) {
+            this.vm = vm;
+        }
+
+        synchronized SimGuestProvider named(String name) {
+            for (SimGuestProvider provider : added) {
+                if (provider.givenName().equals(name)) {
+                    return provider;
+                }
+            }
+            return null;
+        }
+
+        synchronized List<SimGuestProvider> all() {
+            return List.copyOf(added);
+        }
+
+        synchronized SimGuestProvider providerOf(Object engine) {
+            return engine == null ? null : engines.get(engine);
+        }
+
+        /** {@code Security.addProvider}: the position given, counted after the JDK's, or -1 if the name is taken. */
+        synchronized Object add(SimGuestProvider provider, int jdkProviders) {
+            String name = provider.givenName();
+            if (named(name) != null || Security.getProvider(name) != null) {
+                return -1;
+            }
+            added.add(provider);
+            vm.events.add("crypto", "provider-added", "provider", name, "class", vm.types.nameOf(provider),
+                    "note", "the sample's own provider; its algorithms are answered by the JDK's implementations");
+            return jdkProviders + added.size();
+        }
+
+        synchronized boolean remove(String name) {
+            SimGuestProvider provider = named(name);
+            if (provider == null) {
+                return false;
+            }
+            added.remove(provider);
+            vm.events.add("crypto", "provider-removed", "provider", name);
+            return true;
+        }
+
+        /**
+         * {@code getInstance(algorithm, provider)} for one of the sample's providers: the JDK's
+         * engine for the same algorithm, asked for without naming a provider.
+         */
+        Object engine(CallContext ctx, SimGuestProvider provider, String algorithm) throws Exception {
+            String engine = ctx.owner.substring(ctx.owner.lastIndexOf('/') + 1);
+            String name = provider.givenName();
+            String jdkName = jdkAlgorithm(engine, algorithm);
+            try {
+                // Not ctx.proceed(): the provider argument must not reach the JDK. The class is
+                // one of the engine classes this stub is registered on.
+                Object made = Class.forName(ctx.owner.replace('/', '.')).getMethod("getInstance", String.class).invoke(null, jdkName);
+                vm.events.addOnce("own-provider:" + name + engine + algorithm, "gap", "provider-substituted",
+                        "provider", name, "engine", engine, "algorithm", algorithm, "answeredBy", "the JDK's " + jdkName,
+                        "note", "the sample's own provider code was not run");
+                synchronized (this) {
+                    engines.put(made, provider);
+                }
+                return made;
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                if (!(e.getCause() instanceof java.security.GeneralSecurityException)) {
+                    throw e;
+                }
+                vm.events.addOnce("own-provider-missing:" + name + engine + algorithm, "gap", "provider-algorithm-missing",
+                        "provider", name, "engine", engine, "algorithm", algorithm,
+                        "note", "the JDK has no such algorithm and the sample's own provider code is not run; "
+                                + "a real run would probably have it");
+                if (engine.equals("KeyStore")) {
+                    throw new java.security.KeyStoreException(algorithm + " not found");
+                }
+                throw new java.security.NoSuchAlgorithmException("No such algorithm: " + algorithm);
+            }
+        }
+
+        /**
+         * The JDK's name for an algorithm asked of a third-party provider, where the two differ
+         * in spelling only: BouncyCastle's {@code PKCS7Padding} is the JDK's
+         * {@code PKCS5Padding}, its mode {@code NONE} the JDK's {@code ECB} for RSA, a bare
+         * {@code RSA} cipher is unpadded there, and {@code HMAC-SHA256} or {@code HMAC/SHA256}
+         * is {@code HmacSHA256}.
+         */
+        static String jdkAlgorithm(String engine, String algorithm) {
+            if (algorithm == null) {
+                return null;
+            }
+            if (engine.equals("Cipher")) {
+                String[] parts = algorithm.split("/", -1);
+                if (parts.length == 1 && parts[0].equalsIgnoreCase("RSA")) {
+                    return "RSA/ECB/NoPadding";
+                }
+                if (parts.length == 3) {
+                    if (parts[1].equalsIgnoreCase("NONE")) {
+                        parts[1] = "ECB";
+                    }
+                    if (parts[2].equalsIgnoreCase("PKCS7Padding")) {
+                        parts[2] = "PKCS5Padding";
+                    }
+                    return String.join("/", parts);
+                }
+                return algorithm;
+            }
+            if (engine.equals("Mac") || engine.equals("KeyGenerator")) {
+                java.util.regex.Matcher hmac = java.util.regex.Pattern
+                        .compile("(?i)hmac[-/]?(md5|sha)-?(\\d*)").matcher(algorithm);
+                if (hmac.matches()) {
+                    return "Hmac" + hmac.group(1).toUpperCase(java.util.Locale.ROOT) + hmac.group(2);
+                }
+            }
+            return algorithm;
+        }
     }
 
     // ------------------------------------------------------------------ cryptography backed by the machine
@@ -129,11 +297,22 @@ final class InertObjectStubs {
      * real; a provider or key store type that reaches the machine is refused the way a JVM
      * without it refuses, and reported.
      */
-    private static Object engine(VirtualMachine vm, CallContext ctx) throws Exception {
+    private static Object engine(VirtualMachine vm, CallContext ctx, OwnProviders own) throws Exception {
         boolean keyStore = ctx.owner.startsWith("java/security/KeyStore");
         String algorithm = ctx.argCount() > 0 && ctx.arg(0) instanceof String text ? text : null;
         Object provider = ctx.argCount() > 1 ? ctx.arg(1) : null;
-        String providerName = provider instanceof String text ? text : provider instanceof Provider given ? given.getName() : null;
+        if (ctx.name.equals("getInstance") && ctx.argCount() == 2 && algorithm != null) {
+            // A provider of the sample's own, by name once it is registered or as the object.
+            SimGuestProvider sample = provider instanceof SimGuestProvider given ? given
+                    : provider instanceof String text ? own.named(text) : null;
+            if (sample != null) {
+                return own.engine(ctx, sample, algorithm);
+            }
+        }
+        // A provider of the sample's own is asked nothing here: its getName() may be the sample's code.
+        String providerName = provider instanceof String text ? text
+                : provider instanceof SimGuestProvider sample ? sample.givenName()
+                : provider instanceof Provider given ? given.getName() : null;
         if ((keyStore && machineKeyStore(algorithm)) || machineProvider(providerName)) {
             String what = machineProvider(providerName) ? "provider " + providerName : "key store " + algorithm;
             vm.events.addOnce("machine-crypto:" + ctx.owner + ctx.name + what, "policy", "blocked", "kind", "machine-key-store",
@@ -144,7 +323,8 @@ final class InertObjectStubs {
             throw keyStore ? new java.security.KeyStoreException(algorithm + " not found")
                     : new java.security.NoSuchAlgorithmException(algorithm + " not available");
         }
-        if (provider instanceof Provider given && !(given instanceof SimProvider) && Security.getProvider(given.getName()) != given) {
+        if (provider instanceof Provider given && !(given instanceof SimProvider)
+                && (given instanceof SimGuestProvider || Security.getProvider(given.getName()) != given)) {
             // The JDK would instantiate whatever class this provider's table names. The guest's
             // copies and the JVM's own providers name only the JDK's algorithms; any other
             // provider object is one the guest may have written to, so it is never used.

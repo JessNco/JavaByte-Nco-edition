@@ -73,7 +73,8 @@ public final class SimHttpClient extends HttpClient {
         for (int hops = 0;; hops++) {
             Map<String, String> requestHeaders = new LinkedHashMap<>();
             current.headers().map().forEach((name, values) -> requestHeaders.put(name, String.join(", ", values)));
-            NetworkSimulator.HttpResponse answer = network.http(current.method(), current.uri().toString(), requestHeaders, body);
+            NetworkSimulator.HttpResponse answer = network.http(current.method(), current.uri().toString(), requestHeaders, body,
+                    settings.connectTimeout == null ? 0 : Math.max(1, settings.connectTimeout.toMillis()), true);
 
             Map<String, List<String>> fields = new LinkedHashMap<>();
             answer.headers().forEach((name, value) -> fields.put(name, List.of(value)));

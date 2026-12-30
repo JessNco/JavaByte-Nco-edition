@@ -82,8 +82,16 @@ final class NetworkStubs {
             if (ctx.argCount() == 1) {
                 return new InetSocketAddress(port);
             }
-            InetAddress address = ctx.arg(0) instanceof String host ? network.resolve(host) : (InetAddress) ctx.arg(0);
-            return new InetSocketAddress(address, port);
+            if (ctx.arg(0) instanceof String host) {
+                try {
+                    return new InetSocketAddress(network.resolve(host), port);
+                } catch (java.net.UnknownHostException unknown) {
+                    // As on a real JVM: the constructor does not throw, the address is unresolved
+                    // and connecting to it fails.
+                    return InetSocketAddress.createUnresolved(host, port);
+                }
+            }
+            return new InetSocketAddress((InetAddress) ctx.arg(0), port);
         });
 
         stubs.on("java/net/Socket", "<init>", ctx -> socket(network, ctx));

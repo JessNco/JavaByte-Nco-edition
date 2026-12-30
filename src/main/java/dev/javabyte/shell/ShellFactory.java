@@ -237,7 +237,15 @@ public final class ShellFactory {
     private static final Map<String, Class<?>> SIMULATED_BASES = Map.of(
             "java/lang/ClassLoader", SimBaseClassLoader.class,
             "java/security/SecureClassLoader", SimSecureClassLoader.class,
-            "java/net/URLClassLoader", SimURLClassLoader.class);
+            "java/net/URLClassLoader", SimURLClassLoader.class,
+            "java/security/Provider", dev.javabyte.env.SimGuestProvider.class);
+
+    /**
+     * Simulated bases whose JDK class the policy lets no sample construct. The rule keeps a
+     * real instance out of the sample's hands; the simulated class is built so that having
+     * one is harmless (see {@link dev.javabyte.env.SimGuestProvider}), so it is used all the same.
+     */
+    private static final java.util.Set<String> ALWAYS_SIMULATED = java.util.Set.of("java/security/Provider");
 
     /**
      * The JDK class a shell class stands in for as its superclass: the class the sample's
@@ -265,7 +273,7 @@ public final class ShellFactory {
         }
         Class<?> simulated = SIMULATED_BASES.get(internalName);
         if (simulated != null) {
-            return vm.policy.allows(internalName, "<init>", null) ? simulated : Object.class;
+            return ALWAYS_SIMULATED.contains(internalName) || vm.policy.allows(internalName, "<init>", null) ? simulated : Object.class;
         }
         Class<?> cls = vm.host.findClass(internalName);
         boolean eligible = cls != null && !cls.isInterface() && !Modifier.isFinal(cls.getModifiers())

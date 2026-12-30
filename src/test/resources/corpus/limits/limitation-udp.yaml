@@ -10,4 +10,6 @@ stages:
       events:
         - {category: policy, action: blocked, where: {member: 'java/net/DatagramSocket'}}
         - {category: net, action: dns, where: {host: '^udp\.limit\.test$'}}
+        # Not sent, but where it was to go and what it carried are in the report.
+        - {category: policy, action: phantom-call, where: {method: 'DatagramSocket\.send', arguments: 'to udp\.limit\.test/203\.0\.113\.10:53, byte\[6\]\{beacon\}'}}
       absent: [{category: net, action: send}]

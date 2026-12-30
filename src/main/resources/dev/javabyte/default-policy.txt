@@ -324,6 +324,9 @@ java/net/*Exception
 # The names of socket options: constants that a simulated socket or channel is given.
 java/net/SocketOption
 java/net/StandardSocketOptions
+# A datagram is data: a buffer, an address and a port, all in memory. Sending or receiving one is
+# DatagramSocket's work, which stays blocked; the report shows where the packet was to go.
+java/net/DatagramPacket
 # java.net.http: requests, headers, body publishers and body handlers are data and in-memory
 # streams, so they run for real. Their file variants (BodyPublishers.ofFile, BodyHandlers.ofFile
 # and ofFileDownload, BodySubscribers.ofFile) are stubs that use the virtual disk; were a stub

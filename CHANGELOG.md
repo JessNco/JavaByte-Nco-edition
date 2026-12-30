@@ -174,6 +174,21 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- Single hosts can be made to fail, so a sample's backup servers, generated host names and
+  "does a nonsense name resolve" check can be exercised (gap 25). `network.dns` takes `none`
+  for a name that does not exist and `*.domain` keys; `network.unknownHosts: fail` makes
+  every unlisted name unknown; `fail: refused` or `fail: timeout` on a `network.http` or
+  `network.sockets` rule makes that server unreachable, a timeout passing in pretend time.
+  `new InetSocketAddress(host, port)` for a name that does not resolve is an unresolved
+  address, as on a JVM, instead of an exception.
+- A network call that is refused shows where it was to go (gap 42): addresses, socket
+  addresses and byte buffers in `arguments` are shown by content, and a `DatagramPacket` is
+  now ordinary data, so `DatagramSocket.send` is reported with destination and payload.
+- A sample's own security provider (a bundled BouncyCastle) can be registered and asked for
+  algorithms (first part of gap 53). The provider is an inert table that the JDK can
+  construct nothing from and is never registered with the analysis JVM; what the sample asks
+  it for is answered by the JDK's implementation of the same algorithm and reported as
+  `gap.provider-substituted`, or as `gap.provider-algorithm-missing` where the JDK has none.
 - A method that a class on the class path does not have (another version of the library, or a
   stand-in with only some of its methods) is answered with an object of the library's when it
   returns one, instead of null, which stopped the sample at the next call. The gap names the

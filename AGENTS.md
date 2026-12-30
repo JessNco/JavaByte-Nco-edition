@@ -52,6 +52,9 @@ Everything here also works for a person; it is just written as a procedure.
    | The sample follows a link that only redirects (a shortener) | Give the rule a `status` of 302 and a `Location` header, and a second rule for the address it leads to; each hop is its own `net.http` event |
    | Event `net.remote-jar` (`not fetched`) | The sample wants an archive through `jar:http://...!/`. If you have the archive, add a `network.http` rule with it as `bodyFile` and set `network.remoteJars` to `ask`; allow only questions of kind `remote-jar-simulated`. Downloading it from the real server is the person's decision, not yours |
    | The sample downloads to a file by the server's name (`BodyHandlers.ofFileDownload`) and fails with "No Content-Disposition header" | Give the rule a `Content-Disposition: attachment; filename="..."` header |
+   | The sample has a list of servers, or generates host names, and only the first is seen | Make the first ones fail: `network.dns: {name: none}`, `network.unknownHosts: fail`, or `fail: refused` / `fail: timeout` on a `network.http` or `network.sockets` rule (docs/CONFIG.md, "Making single hosts fail") |
+   | The sample stops after looking up a made-up host name (a sandbox check: a real resolver would not know it) | Set `network.unknownHosts: fail` and list the names that should resolve under `network.dns` |
+   | Event `crypto.provider-added` | The sample registered its own security provider (a bundled BouncyCastle). Its algorithms are answered by the JDK's; `gap.provider-substituted` names each, and `gap.provider-algorithm-missing` one the JDK lacks, after which the sample may stop |
    | Run ended `sleep-budget` in a retry loop | Supply the reply it is waiting for, or raise `limits.maxSleeps` |
    | Event `lifecycle.silent-loop` or outcome `silent-loop` | Look at its `location` and `stack`: usually a wait on something that failed earlier (check the `gap` events before it). If the sample was only computing, raise `limits.maxSilentInstructions` |
    | An environment check stops the sample early | Add a `hooks` entry forcing the check's result |
@@ -258,12 +261,32 @@ Useful single events:
   `File.setReadOnly`; opening the file for writing then fails), `dos:system`, `dos:archive`,
   `lastModifiedTime`, `lastAccessTime`, `creationTime` (back-dating), `posix:permissions`,
   `posix:group`, `owner:owner`.
+- `net.dns`: `host`, `result`: the address, or `no such name (network.dns)` /
+  `no such name (network.unknownHosts)` when the config says the name does not exist, or
+  `unresolved (offline)`.
+- `net.http` and `net.connect` with `result: connection refused (network.http rule)` or
+  `connection timed out (network.sockets rule)`: a rule's `fail` made the server
+  unreachable. Nothing was answered; for a web request the event still shows what the sample
+  was about to send.
+- `crypto.provider-added` (`provider`, `class`), `crypto.provider-removed`: the sample
+  registered a security provider of its own with `Security.addProvider`. It is registered
+  for the run only, and none of its algorithm code is run.
+- `gap.provider-substituted`: `provider`, `engine`, `algorithm`, `answeredBy`. The sample
+  asked its own provider for an algorithm and got the JDK's implementation of it, under the
+  JDK's spelling where that differs (BouncyCastle's `PKCS7Padding` is the JDK's
+  `PKCS5Padding`). For standard algorithms the bytes are the same; say that the provider's
+  own code was not run. `gap.provider-algorithm-missing`: the JDK has no such algorithm
+  (RIPEMD160, Twofish), and the sample got `NoSuchAlgorithmException` where a real run
+  would probably have gone on.
 - `net.dns-reverse`: `address`, `result`. A reverse lookup (`getCanonicalHostName`), answered
   by the simulation.
 - `crypto.provider-change`: `provider`, `operation`, `key`. The sample tried to change a
   security provider; it changed only its own private copy.
 - `policy.blocked` and `policy.phantom-call` carry `arguments` when the call had any: text,
-  numbers, addresses and paths as given, other objects by class. This is where the address
+  numbers, addresses and paths as given, other objects by class. A network address is shown
+  as `name/address`, a socket address as `host:port`, a datagram as
+  `DatagramPacket{to host:port, byte[n]{...}}` and a byte buffer by its content, so a UDP
+  packet that was not sent still shows where it was to go and what it carried. This is where the address
   for `Desktop.browse`, the text put on the clipboard, a registry value written through
   `Preferences` or a script given to a script engine are found. One event per member and
   argument list, up to eight argument lists per member.

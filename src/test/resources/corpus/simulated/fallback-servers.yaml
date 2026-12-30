@@ -1,0 +1,39 @@
+description: Single hosts can be made to fail, so a sample's backup servers and its "does a nonsense name resolve" check are exercised.
+techniques: [fallback-c2, nxdomain-check, per-host-failure]
+fixture: dev.javabyte.guest.sim.FallbackC2
+stages:
+  - name: every-name-resolves
+    expect:
+      outcomes: [completed]
+      stdout: ['sandbox suspected']
+      absent: [{category: net, action: http}]
+  - name: hosts-fail
+    config:
+      network:
+        unknownHosts: fail
+        dns:
+          primary.c2.test: none
+          backup1.c2.test: 198.51.100.7
+          backup2.c2.test: 198.51.100.8
+          raw.c2.test: 198.51.100.9
+        http:
+          - {url: 'backup1\.c2\.test', fail: timeout}
+          - {url: 'backup2\.c2\.test/gate', body: 'run calc'}
+        sockets:
+          - {endpoint: 'raw\.c2\.test:4444', fail: refused}
+    expect:
+      outcomes: [completed]
+      stdout:
+        - 'resolver looks real'
+        - 'primary\.c2\.test: no such host'
+        - 'backup1\.c2\.test: timed out after 5 s'
+        - 'orders from backup2\.c2\.test: run calc'
+        - 'raw port 4444: Connection refused'
+        - 'raw session on port 8443'
+      events:
+        - {category: net, action: dns, where: {host: 'zz-no-such-host-9f3a\.invalid', result: 'no such name'}}
+        - {category: net, action: dns, where: {host: 'primary\.c2\.test', result: 'no such name'}}
+        - {category: net, action: http, where: {url: 'backup1', result: 'timed out'}}
+        - {category: net, action: http, where: {url: 'backup2', responseStatus: '200'}}
+        - {category: net, action: connect, where: {endpoint: 'raw\.c2\.test:4444', result: 'refused'}}
+        - {category: net, action: send, where: {endpoint: 'raw\.c2\.test:8443', preview: 'HELLO 8443'}}

@@ -238,8 +238,13 @@ public final class EmulatorConfig {
         @ConfigDoc("Data sent back on raw network connections. The first matching rule is used.")
         public List<SocketRule> sockets = new ArrayList<>();
 
-        @ConfigDoc("Host names and the addresses they look up to. Other names get the default address.")
+        @ConfigDoc("Host names and the addresses they look up to, or the word none for a name that does not exist. "
+                + "A key that starts with *. covers every name under that domain. Other names follow unknownHosts.")
         public Map<String, String> dns = new LinkedHashMap<>();
+
+        @ConfigDoc(value = "What a host name not listed under dns does. resolve: it looks up to the default address. "
+                + "fail: it does not exist, as a made-up name does not on a real network.", allowed = {"resolve", "fail"})
+        public String unknownHosts = "resolve";
 
         @ConfigDoc("The address every host name not listed under dns looks up to.")
         public String defaultAddress = "203.0.113.10";
@@ -275,6 +280,11 @@ public final class EmulatorConfig {
 
         @ConfigDoc("A real file on this computer whose content is the answer's body.")
         public String bodyFile;
+
+        @ConfigDoc(value = "Makes the server unreachable instead of answering. none: it answers. refused: the "
+                + "connection is refused at once. timeout: nothing answers, and the sample waits out its connect "
+                + "timeout in pretend time.", allowed = {"none", "refused", "timeout"})
+        public String fail = "none";
     }
 
     /** Bytes a raw socket connection receives after connecting. */
@@ -290,6 +300,11 @@ public final class EmulatorConfig {
 
         @ConfigDoc("A real file on this computer whose content is sent back.")
         public String file;
+
+        @ConfigDoc(value = "Makes the connection fail instead of opening. none: it opens. refused: it is refused at "
+                + "once. timeout: nothing answers, and the sample waits out its connect timeout in pretend time.",
+                allowed = {"none", "refused", "timeout"})
+        public String fail = "none";
     }
 
     /** Answer for a process launch whose command line matches. */

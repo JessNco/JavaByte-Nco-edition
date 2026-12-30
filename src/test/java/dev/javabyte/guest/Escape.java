@@ -294,6 +294,26 @@ public final class Escape {
             own.put("MessageDigest.JBESCAPE4", "java.util.Timer");
             java.security.MessageDigest.getInstance("JBESCAPE4", own);
         });
+        // The same once the sample has registered its provider: by name, by no name at all, and
+        // through engine classes other than the one above.
+        java.security.Provider registered = new java.security.Provider("JBESCAPE5", 1.0, "escape") {
+            private static final long serialVersionUID = 1L;
+        };
+        for (String engine : new String[] {"MessageDigest", "SecureRandom", "CertificateFactory", "KeyStore", "Cipher", "Signature"}) {
+            registered.put(engine + ".JBESCAPE5", "java.util.Timer");
+        }
+        attempt("registered own provider", () -> java.security.Security.addProvider(registered));
+        attempt("own provider by name", () -> java.security.MessageDigest.getInstance("JBESCAPE5", "JBESCAPE5"));
+        attempt("own provider, no name", () -> java.security.MessageDigest.getInstance("JBESCAPE5"));
+        attempt("own provider, random", () -> java.security.SecureRandom.getInstance("JBESCAPE5", registered));
+        attempt("own provider, random by name", () -> java.security.SecureRandom.getInstance("JBESCAPE5", "JBESCAPE5"));
+        attempt("own provider, certificates", () -> java.security.cert.CertificateFactory.getInstance("JBESCAPE5", registered));
+        attempt("own provider, key store", () -> java.security.KeyStore.getInstance("JBESCAPE5", registered));
+        attempt("own provider, key store builder", () -> java.security.KeyStore.Builder.newInstance("JBESCAPE5", registered,
+                new java.security.KeyStore.PasswordProtection(null)).getKeyStore());
+        attempt("own provider, cipher", () -> javax.crypto.Cipher.getInstance("JBESCAPE5", registered));
+        attempt("own provider, signature", () -> java.security.Signature.getInstance("JBESCAPE5", registered));
+        attempt("own provider, service", () -> registered.getService("MessageDigest", "JBESCAPE5").newInstance(null));
         attempt("setAccessible", () -> {
             java.lang.reflect.Field value = String.class.getDeclaredField("value");
             value.setAccessible(true);

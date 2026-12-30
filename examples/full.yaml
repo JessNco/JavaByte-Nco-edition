@@ -46,13 +46,17 @@ network:
   mode: respond                 # or offline
   remoteJars: off               # or ask, or on: a real download of jar:http://host/x.jar!/entry archives; see docs/CONFIG.md
   defaultAddress: 203.0.113.10
+  unknownHosts: resolve         # or fail: names not listed under dns do not exist
   dns:
     c2.example.test: 198.51.100.20
+    dead.example.test: none     # this name does not exist
   http:
     - url: 'c2\.example\.test/gate'
       status: 200
       headers: { Content-Type: text/plain }
       body: "sleep 60"
+    - url: 'old\.example\.test'
+      fail: timeout               # or refused: the server cannot be reached
   sockets:
     - endpoint: '198\.51\.100\.20:4444'
       text: "PING\n"

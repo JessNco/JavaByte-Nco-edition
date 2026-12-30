@@ -276,6 +276,12 @@ Useful single events:
   output a placeholder prints as `pkg.Type@hash`. Every constant of a missing enum is ordinal 0, so which branch of a `switch` runs
   is the emulator's choice. The class literal of a missing class is a class object with the
   right name and no members.
+- `gap.phantom-superclass-call`: `class`, `method`. The sample called a method that `class` does
+  not have: it extends a missing class, or it comes from a library on `classpath` that lacks
+  the method (another version, or a partial stand-in). A real JVM would throw
+  `NoSuchMethodError` in the second case. It is answered as a placeholder answers; a result of
+  one of the library's classes is a new object of that class (or an enum's first constant),
+  which is not the one the real library gives. Use the version the sample was built for, or a hook.
 - `thread.uncaught-exception`: `task`, `exception`, `message`. A guest thread died of an
   exception. The sample's uncaught-exception handlers then ran, if it set any
   (`thread.uncaught-handler` with `scope: default` marks where it set the default one):

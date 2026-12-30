@@ -45,6 +45,10 @@ public final class Fields {
             // A class that is nowhere, as for a call on it: not a decision of the policy.
             return vm.router.missingStatic(hostOwner, name, desc);
         }
+        dev.javabyte.model.GuestClass named = vm.classes.find(owner);
+        if (named != null && hostOwner.equals("java/lang/Object") && named.allHostInterfaces().isEmpty()) {
+            return vm.router.absentStatic(owner, name, desc);
+        }
         if (vm.policy.allows(hostOwner, name, null)) {
             return vm.host.getStatic(hostOwner, name);
         }

@@ -43,6 +43,16 @@ final class InertObjectStubs {
 
     private InertObjectStubs() {}
 
+    /** A class description's name, or its text, with the sample's class name where the JDK has the generated class's. */
+    private static String guestName(VirtualMachine vm, java.io.ObjectStreamClass desc, String text) {
+        Class<?> cls = desc.forClass();
+        dev.javabyte.model.GuestClass guest = cls == null ? null : vm.shells.guestFor(cls);
+        if (guest == null) {
+            return text == null ? desc.getName() : text;
+        }
+        return text == null ? guest.dottedName() : text.replace(cls.getName(), guest.dottedName());
+    }
+
     /**
      * JDK classes whose {@code getProvider()} the guest may call. Each would return one of the
      * JVM's shared providers, so each answers with the guest's copy instead.
@@ -93,6 +103,20 @@ final class InertObjectStubs {
             return socketAddress.getAddress() == null ? socketAddress.getHostString() : NetworkSimulator.nameOf(socketAddress.getAddress());
         });
 
+        // Object streams are the JDK's, in a subclass that writes and finds the sample's own
+        // classes; see dev.javabyte.shell.ShellSerial.
+        stubs.on("java/io/ObjectOutputStream", "<init>", "(Ljava/io/OutputStream;)V", ctx -> ctx.arg(0) instanceof java.io.OutputStream out
+                ? new dev.javabyte.env.SimObjectOutputStream(out) : ctx.proceed());
+        stubs.on("java/io/ObjectInputStream", "<init>", "(Ljava/io/InputStream;)V", ctx -> ctx.arg(0) instanceof java.io.InputStream in
+                ? new dev.javabyte.env.SimObjectInputStream(in) : ctx.proceed());
+        // A description of one of the sample's classes is the generated class's; it answers
+        // with the sample's name. A class of the sample's that is not serializable has none.
+        for (String lookup : List.of("lookup", "lookupAny")) {
+            stubs.on("java/io/ObjectStreamClass", lookup, ctx -> ctx.arg(0) instanceof dev.javabyte.model.GuestClass guest
+                    && vm.shells.shellFor(guest) == null ? null : ctx.proceed());
+        }
+        stubs.on("java/io/ObjectStreamClass", "getName", ctx -> guestName(vm, (java.io.ObjectStreamClass) ctx.receiver, null));
+        stubs.on("java/io/ObjectStreamClass", "toString", ctx -> guestName(vm, (java.io.ObjectStreamClass) ctx.receiver, ctx.receiver.toString()));
         // A stream's own filter is consulted before the JVM-wide one, and its ALLOWED is final,
         // so a sample's filter could switch the deserialization guard off for its stream.
         // The filter is not installed; the guard stays the only one.

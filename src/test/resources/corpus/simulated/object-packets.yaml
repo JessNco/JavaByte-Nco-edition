@@ -1,0 +1,25 @@
+description: A remote-access tool exchanges serialized objects of its own classes with its server; the packet it sends is the one a real JVM sends, and the packet that comes back is read and carried out.
+techniques: [object-stream-c2, java-serialization]
+fixture: dev.javabyte.guest.sim.ObjectRat
+stages:
+  - name: silent-server
+    expect:
+      outcomes: [completed]
+      stdout: ['hello sent', 'no orders: java\.io\.EOFException']
+      events:
+        - {category: net, action: send, where: {endpoint: 'c2\.objects\.test:4444', preview: 'sr.{0,12}dev\.javabyte\.guest\.sim\.ObjectRat\$Packet.*argument'}}
+      absent: [{category: gap}, {category: process, action: exec}]
+  - name: server-sends-an-order
+    config:
+      network:
+        sockets:
+          # A Packet(EXEC, "cmd /c whoami") holding a Packet(QUIT), as a real JVM writes it
+          # (ObjectRat.Reply prints it).
+          - endpoint: 'c2\.objects\.test:4444'
+            base64: rO0ABXNyACdkZXYuamF2YWJ5dGUuZ3Vlc3Quc2ltLk9iamVjdFJhdCRQYWNrZXQAAAAAATUpbgIABUwACGFyZ3VtZW50dAASTGphdmEvbGFuZy9TdHJpbmc7WwAEYmxvYnQAAltCTAAHZGV0YWlsc3QAD0xqYXZhL3V0aWwvTWFwO0wABG1vcmV0ABBMamF2YS91dGlsL0xpc3Q7TAACb3B0ACVMZGV2L2phdmFieXRlL2d1ZXN0L3NpbS9PYmplY3RSYXQkT3A7eHB0AA1jbWQgL2Mgd2hvYW1pcHNyABdqYXZhLnV0aWwuTGlua2VkSGFzaE1hcDTATlwQbMD7AgABWgALYWNjZXNzT3JkZXJ4cgARamF2YS51dGlsLkhhc2hNYXAFB9rBwxZg0QMAAkYACmxvYWRGYWN0b3JJAAl0aHJlc2hvbGR4cD9AAAAAAAAAdwgAAAAQAAAAAHgAc3IAE2phdmEudXRpbC5BcnJheUxpc3R4gdIdmcdhnQMAAUkABHNpemV4cAAAAAF3BAAAAAFzcQB+AABwcHNxAH4ACD9AAAAAAAAMdwgAAAAQAAAAAXQABWFmdGVyc3IAEWphdmEubGFuZy5JbnRlZ2VyEuKgpPeBhzgCAAFJAAV2YWx1ZXhyABBqYXZhLmxhbmcuTnVtYmVyhqyVHQuU4IsCAAB4cAAAAB54AHNxAH4ACwAAAAB3BAAAAAB4fnIAI2Rldi5qYXZhYnl0ZS5ndWVzdC5zaW0uT2JqZWN0UmF0JE9wAAAAAAAAAAASAAB4cgAOamF2YS5sYW5nLkVudW0AAAAAAAAAABIAAHhwdAAEUVVJVHh+cQB+ABR0AARFWEVD
+    expect:
+      outcomes: [completed]
+      stdout: ['hello sent', 'order EXEC cmd /c whoami \+1 received=1', 'then QUIT \{after=30\}']
+      events:
+        - {category: process, action: exec, where: {command: 'cmd /c whoami'}}
+      absent: [{category: gap}]

@@ -73,6 +73,7 @@ public final class ShellFactory {
     private final VirtualMachine vm;
     private final Loader loader = new Loader(ShellFactory.class.getClassLoader());
     private final Map<Class<?>, GuestClass> guestByShell = new java.util.HashMap<>();
+    private final Map<Class<?>, ShellSerial.Level> serialLevels = new java.util.HashMap<>();
     private int counter;
 
     public ShellFactory(VirtualMachine vm) {
@@ -88,6 +89,24 @@ public final class ShellFactory {
     /** The guest class a generated shell class stands for, or null if it is not a shell. */
     public GuestClass guestFor(Class<?> shell) {
         return guestByShell.get(shell);
+    }
+
+    /** The guest class whose shell has this name, or null if no shell does. */
+    public GuestClass guestNamed(String shellClassName) {
+        for (Map.Entry<Class<?>, GuestClass> entry : guestByShell.entrySet()) {
+            if (entry.getKey().getName().equals(shellClassName)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * What a shell class holds for Java serialization, or null if its guest class takes no
+     * part in it (it is not serializable, or it is an enum, which is written by name).
+     */
+    public ShellSerial.Level serialLevel(Class<?> shell) {
+        return serialLevels.get(shell);
     }
 
     /** The loader that defines shells; also used for JDK proxies created on the guest's behalf. */
@@ -199,13 +218,23 @@ public final class ShellFactory {
         // accepts two constants only if their classes share the enum as a common superclass.
         Class<?> parentShell = guest.superClass() == null ? null : shellFor(guest.superClass());
         try {
-            String name = "dev/javabyte/shell/gen/" + guest.name.replaceAll("[^A-Za-z0-9_$]", "_") + "$Shell" + counter++;
+            String name = shellName(guest);
             // A top-level enum's shell is marked as an enum itself, so JDK code that asks a
             // class for its constants (EnumMap, EnumSet) gets an answer.
             boolean asEnum = parentShell == null && base == Enum.class && guest.isEnum();
-            byte[] bytes = parentShell == null ? generate(name, base, interfaces, asEnum) : generateChild(name, parentShell, interfaces);
+            Class<?> parent = parentShell == null ? base : parentShell;
+            boolean serializable = java.io.Serializable.class.isAssignableFrom(parent)
+                    || interfaces.stream().anyMatch(java.io.Serializable.class::isAssignableFrom);
+            ShellSerial.Level level = serializable && !Enum.class.isAssignableFrom(parent)
+                    ? ShellSerial.Level.plan(guest, parent, interfaces.stream().anyMatch(java.io.Externalizable.class::isAssignableFrom)
+                            || java.io.Externalizable.class.isAssignableFrom(parent))
+                    : null;
+            byte[] bytes = parentShell == null ? generate(name, base, interfaces, asEnum, level) : generateChild(name, parentShell, interfaces, level);
             Class<?> shell = loader.define(name.replace('/', '.'), bytes);
             guestByShell.put(shell, guest);
+            if (level != null) {
+                serialLevels.put(shell, level);
+            }
             return shell;
         } catch (LinkageError | RuntimeException e) {
             // Some JDK types cannot be subclassed from outside (package-private abstract
@@ -214,6 +243,19 @@ public final class ShellFactory {
             vm.events.add("gap", "shell-failed", "class", guest.name, "base", base.getName(), "error", e.toString());
             return null;
         }
+    }
+
+    /**
+     * The name of the shell class for a guest class. Each shell has a package of its own and,
+     * where the JVM accepts it, the guest class's own simple name: a serialization stream
+     * names the guest class, and the JDK binds such a name only to a class whose name is the
+     * same after the last dot.
+     */
+    private String shellName(GuestClass guest) {
+        String simple = guest.name.substring(guest.name.lastIndexOf('/') + 1);
+        boolean legal = !simple.isEmpty() && simple.chars().noneMatch(c -> c == '.' || c == ';' || c == '[' || c == '<' || c == '>' || c == 0);
+        String last = legal ? simple : simple.replaceAll("[^A-Za-z0-9_$]", "_") + "$Shell";
+        return "dev/javabyte/shell/gen/s" + counter++ + '/' + last;
     }
 
     /**
@@ -231,10 +273,17 @@ public final class ShellFactory {
      * {@link SimSecureClassLoader} have the bootstrap loader as their real parent and answer
      * only from the guest's virtual world.
      *
+     * <p>A real object stream knows nothing of the sample's own classes;
+     * {@link dev.javabyte.env.SimObjectOutputStream} and
+     * {@link dev.javabyte.env.SimObjectInputStream} are the JDK's streams with that added, as
+     * for {@code new ObjectOutputStream(...)}.
+     *
      * <p>Each simulated class has a public constructor for every shape of the JDK class's
      * constructors, so the sample's {@code super(...)} call finds its match.
      */
     private static final Map<String, Class<?>> SIMULATED_BASES = Map.of(
+            "java/io/ObjectOutputStream", dev.javabyte.env.SimObjectOutputStream.class,
+            "java/io/ObjectInputStream", dev.javabyte.env.SimObjectInputStream.class,
             "java/lang/ClassLoader", SimBaseClassLoader.class,
             "java/security/SecureClassLoader", SimSecureClassLoader.class,
             "java/net/URLClassLoader", SimURLClassLoader.class,
@@ -354,7 +403,7 @@ public final class ShellFactory {
      * Generates a shell that extends a JDK class (or a simulated stand-in for one): state
      * field, constructors, a trampoline for every overridable method and field accessors.
      */
-    private byte[] generate(String name, Class<?> base, List<Class<?>> interfaces, boolean asEnum) {
+    private byte[] generate(String name, Class<?> base, List<Class<?>> interfaces, boolean asEnum, ShellSerial.Level level) {
         ClassWriter writer = newWriter();
         String baseName = Type.getInternalName(base);
         List<String> interfaceNames = new ArrayList<>();
@@ -364,7 +413,8 @@ public final class ShellFactory {
         interfaceNames.add(Type.getInternalName(ShellInstance.class));
         writer.visit(V17, ACC_PUBLIC | ACC_SUPER | (asEnum ? ACC_ENUM : 0), name, null, baseName,
                 interfaceNames.toArray(String[]::new));
-        writer.visitField(ACC_PRIVATE, STATE_FIELD, STATE_DESC, null, null).visitEnd();
+        // Transient: the guest state is never part of a serialized form; see emitSerialMembers.
+        writer.visitField(ACC_PRIVATE | ACC_TRANSIENT, STATE_FIELD, STATE_DESC, null, null).visitEnd();
         if (asEnum) {
             emitEnumValues(writer, name);
             emitFactories(writer, name, base);
@@ -372,13 +422,16 @@ public final class ShellFactory {
 
         emitStateAccessors(writer, name);
         emitConstructors(writer, base, baseName);
+        Set<String> emitted = new HashSet<>();
         for (Overridable overridable : overridables(base, interfaces)) {
             emitTrampoline(writer, baseName, overridable);
+            emitted.add(overridable.method().getName() + Type.getMethodDescriptor(overridable.method()));
             if (overridable.fallback() != Fallback.ABSTRACT) {
                 emitSuperAccessor(writer, baseName, overridable);
             }
         }
         emitFieldAccessors(writer, base);
+        emitSerialMembers(writer, name, level, emitted);
         writer.visitEnd();
         return writer.toByteArray();
     }
@@ -403,7 +456,7 @@ public final class ShellFactory {
      * shell provides (state, constructors' targets, trampolines for the JDK base class) is
      * inherited; only JDK interfaces that this guest class adds need new trampolines.
      */
-    private byte[] generateChild(String name, Class<?> parentShell, List<Class<?>> interfaces) {
+    private byte[] generateChild(String name, Class<?> parentShell, List<Class<?>> interfaces, ShellSerial.Level level) {
         ClassWriter writer = newWriter();
         List<Class<?>> added = new ArrayList<>();
         for (Class<?> iface : interfaces) {
@@ -415,15 +468,18 @@ public final class ShellFactory {
         writer.visit(V17, ACC_PUBLIC | ACC_SUPER, name, null, parentName,
                 added.stream().map(Type::getInternalName).toArray(String[]::new));
         emitConstructors(writer, parentShell, parentName);
+        Set<String> emitted = new HashSet<>();
         for (Overridable overridable : overridables(parentShell, added)) {
             // Methods reachable through the parent shell already have trampolines there.
             if (added.contains(overridable.fallbackOwner())) {
                 emitTrampoline(writer, parentName, overridable);
+                emitted.add(overridable.method().getName() + Type.getMethodDescriptor(overridable.method()));
                 if (overridable.fallback() != Fallback.ABSTRACT) {
                     emitSuperAccessor(writer, parentName, overridable);
                 }
             }
         }
+        emitSerialMembers(writer, name, level, emitted);
         writer.visitEnd();
         return writer.toByteArray();
     }
@@ -487,7 +543,8 @@ public final class ShellFactory {
         getter.visitVarInsn(ALOAD, 0);
         getter.visitFieldInsn(GETFIELD, name, STATE_FIELD, STATE_DESC);
         getter.visitJumpInsn(IFNONNULL, bound);
-        getter.visitMethodInsn(INVOKESTATIC, DISPATCH, "constructingState", "()" + STATE_DESC, false);
+        getter.visitVarInsn(ALOAD, 0);
+        getter.visitMethodInsn(INVOKESTATIC, DISPATCH, "unboundState", "(Ljava/lang/Object;)" + STATE_DESC, false);
         getter.visitInsn(ARETURN);
         getter.visitLabel(bound);
         getter.visitVarInsn(ALOAD, 0);
@@ -504,6 +561,86 @@ public final class ShellFactory {
         binder.visitInsn(RETURN);
         binder.visitMaxs(0, 0);
         binder.visitEnd();
+    }
+
+    private static final String SERIAL = Type.getInternalName(ShellSerial.class);
+
+    /**
+     * Emits what makes the JDK's own serialization write and read a shell as the guest class
+     * it stands for. The JDK derives a class's serialized form from the real class, so the
+     * shell is given that form:
+     *
+     * <ul>
+     *   <li>one real field per serializable field the guest class declares, with the same
+     *       name. {@link ShellSerial} copies the values between these and the guest state just
+     *       before a write and just after a read. References are declared {@code Object}: a
+     *       stream field is matched to a class's field by name, and the guest's own type goes
+     *       into the stream when the class descriptor is written
+     *       ({@code SimObjectOutputStream.writeClassDescriptor});</li>
+     *   <li>{@code serialVersionUID}, the guest class's;</li>
+     *   <li>{@code writeObject}, {@code readObjectNoData}, {@code writeReplace} and
+     *       {@code readResolve} where the guest class declares them, each handing over to the
+     *       guest's method. Whether a class has {@code writeObject} changes the bytes written,
+     *       so the shell has one exactly when the guest does;</li>
+     *   <li>{@code readObject} always: it is the one moment the emulator hears that this
+     *       class's fields have arrived. It runs the guest's method, or the default.</li>
+     * </ul>
+     *
+     * @param emitted name and descriptor of the methods the class has already, which win
+     */
+    private static void emitSerialMembers(ClassWriter writer, String name, ShellSerial.Level level, Set<String> emitted) {
+        if (level == null || !level.supported()) {
+            return;
+        }
+        writer.visitField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL, "serialVersionUID", "J", null, level.suid()).visitEnd();
+        for (ShellSerial.SerialField field : level.fields()) {
+            writer.visitField(ACC_PRIVATE, field.name(), field.realDescriptor(), null, null).visitEnd();
+        }
+        Type self = Type.getObjectType(name);
+        if (!level.externalizable()) {
+            if (level.writeObject()) {
+                emitStreamHook(writer, self, "writeObject", "Ljava/io/ObjectOutputStream;");
+            }
+            emitStreamHook(writer, self, "readObject", "Ljava/io/ObjectInputStream;");
+            if (level.readObjectNoData()) {
+                MethodVisitor method = writer.visitMethod(ACC_PRIVATE, "readObjectNoData", "()V", null, null);
+                method.visitCode();
+                method.visitVarInsn(ALOAD, 0);
+                method.visitLdcInsn(self);
+                method.visitMethodInsn(INVOKESTATIC, SERIAL, "readObjectNoData", "(Ljava/lang/Object;Ljava/lang/Class;)V", false);
+                method.visitInsn(RETURN);
+                method.visitMaxs(0, 0);
+                method.visitEnd();
+            }
+        }
+        for (Map.Entry<String, Integer> replacer : level.replacers().entrySet()) {
+            if (!emitted.add(replacer.getKey() + "()Ljava/lang/Object;")) {
+                continue; // a trampoline for the JDK superclass's method already goes to the guest's
+            }
+            MethodVisitor method = writer.visitMethod(replacer.getValue(), replacer.getKey(), "()Ljava/lang/Object;", null, null);
+            method.visitCode();
+            method.visitVarInsn(ALOAD, 0);
+            method.visitLdcInsn(self);
+            method.visitLdcInsn(replacer.getKey());
+            method.visitMethodInsn(INVOKESTATIC, SERIAL, "replace",
+                    "(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;", false);
+            method.visitInsn(ARETURN);
+            method.visitMaxs(0, 0);
+            method.visitEnd();
+        }
+    }
+
+    /** {@code private void name(Stream stream)}, which calls the method of that name on {@link ShellSerial}. */
+    private static void emitStreamHook(ClassWriter writer, Type self, String name, String streamDesc) {
+        MethodVisitor method = writer.visitMethod(ACC_PRIVATE, name, "(" + streamDesc + ")V", null, null);
+        method.visitCode();
+        method.visitVarInsn(ALOAD, 0);
+        method.visitVarInsn(ALOAD, 1);
+        method.visitLdcInsn(self);
+        method.visitMethodInsn(INVOKESTATIC, SERIAL, name, "(Ljava/lang/Object;" + streamDesc + "Ljava/lang/Class;)V", false);
+        method.visitInsn(RETURN);
+        method.visitMaxs(0, 0);
+        method.visitEnd();
     }
 
     /** One pass-through constructor per accessible superclass constructor. */

@@ -262,7 +262,9 @@ What the design guarantees, assuming the allow-list is sound:
 - Guest code cannot start a process, open a file or socket, or start a thread.
 - Guest code cannot call emulator internals: only classes from the JDK's boot and platform
   loaders are visible as "host classes".
-- Java deserialization is restricted by a JVM-wide filter to value types and keys, because
+- Java deserialization is restricted by a JVM-wide filter to value types, keys and the
+  sample's own classes (whose code is interpreted, and whose JDK superclass must pass the
+  filter in its own right), because
   deserializing attacker-controlled data could otherwise reach gadget classes. The JDK asks a
   stream's own filter first and takes its "allowed" as final, so a filter factory makes the
   guard every stream's filter and `setObjectInputFilter` is a stub that installs nothing.

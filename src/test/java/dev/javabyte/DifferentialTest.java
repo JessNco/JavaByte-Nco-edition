@@ -255,4 +255,21 @@ class DifferentialTest {
         List<String> java8 = Fixtures.stdout(Fixtures.run(Fixtures.config(Path.of(config.sample))));
         assertTrue(java8.stream().noneMatch(line -> line.contains("[in thread")), "Java 8 gives no cause: " + java8);
     }
+
+    /**
+     * A program's own objects go through ObjectOutputStream and ObjectInputStream as on a
+     * real JVM: the same bytes out, the same objects back, the same refusals.
+     */
+    @Test
+    void serializationOfOwnClassesMatchesRealJvm() throws Exception {
+        List<String> expected = Fixtures.realOutputInOwnJvm(dev.javabyte.guest.Serialized.class);
+        Report report = Fixtures.run(Fixtures.config(Fixtures.jar(temp, Map.of(), dev.javabyte.guest.Serialized.class)));
+        assertEquals(String.join("\n", expected), String.join("\n", Fixtures.stdout(report)), Fixtures.outcomes(report));
+        assertEquals(List.of(), report.events().byCategory("gap"), "no emulation gaps expected");
+        assertTrue(Fixtures.stdout(report).stream().noneMatch(line -> !line.startsWith("crafted ") && (line.contains("javabyte.shell") || line.contains("javabyte$"))),
+                "nothing of the generated classes shows");
+        assertTrue(expected.get(0).startsWith("plain bytes 6"), "fixture self-check: " + expected.get(0));
+        assertTrue(expected.stream().noneMatch(line -> line.contains(" ! ") && !line.matches("(notser|holder-notser|noctor|suid|unknown|enum const|confused|crafted) .*")),
+                "fixture self-check: only the refusals fail on a real JVM");
+    }
 }

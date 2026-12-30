@@ -174,6 +174,26 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- A sample's own objects go through `ObjectOutputStream` and `ObjectInputStream` (GAPS 51).
+  Before, the first `writeObject` of a sample class threw `NotSerializableException`, so a
+  remote-access tool that exchanges packet objects with its server, or saves its config
+  object, stopped there, and the bytes that did leave named the tool's classes. Now the
+  stream holds what a real JVM writes, byte for byte: the sample's class names, its
+  `serialVersionUID` (declared or computed), its fields with their declared types, the
+  superclass chain. `writeObject`/`readObject`, `writeReplace`/`readResolve`,
+  `readObjectNoData` and `Externalizable` run the sample's methods; reading runs no
+  constructor of a serializable class, only the no-argument one of the nearest superclass
+  that is not, and refuses what a JVM refuses (another `serialVersionUID`, a class that is
+  not serializable, no usable constructor, an object of the wrong type for its field). A
+  sample's subclasses of the two streams work the same way. The streams are still the JDK's
+  own and the deserialization guard still judges every class: the sample's own classes pass
+  (they are interpreted), a JDK class has to be on the guard's list as before, and the JDK
+  constructor a read runs for a sample class must be one policy lets the sample call. The
+  list gained `Arrays.asList` lists and the plain exception classes. A stream that names a
+  class of the tool itself gets `ClassNotFoundException`, as on a machine without the tool.
+  Generated classes are now named `dev.javabyte.shell.gen.s<N>.<the class's simple name>`.
+  Not covered: `serialPersistentFields`, a sample class built on a JDK class the guard does
+  not list, serializable lambdas (GAPS 51 as narrowed).
 - Single hosts can be made to fail, so a sample's backup servers, generated host names and
   "does a nonsense name resolve" check can be exercised (gap 25). `network.dns` takes `none`
   for a name that does not exist and `*.domain` keys; `network.unknownHosts: fail` makes

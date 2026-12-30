@@ -172,6 +172,24 @@ final class Fixtures {
     }
 
     /**
+     * Runs a harmless fixture's main method in a JVM of its own and returns what it printed.
+     * For a fixture that a setting of this JVM would change: the deserialization guard, once
+     * a test has started an emulator, applies to every stream in the test JVM.
+     */
+    static List<String> realOutputInOwnJvm(Class<?> fixture) throws IOException, InterruptedException {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String classes = Path.of(fixture.getProtectionDomain().getCodeSource().getLocation().getPath()).toString();
+        Process process = new ProcessBuilder(java, "-cp", classes, fixture.getName())
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        process.getOutputStream().close();
+        String printed = new String(process.getInputStream().readAllBytes(), StandardCharsets.ISO_8859_1);
+        if (process.waitFor() != 0) {
+            throw new IllegalStateException(fixture.getName() + " failed on the real JVM: " + printed);
+        }
+        return printed.lines().toList();
+    }
+
+    /**
      * Compiles a test resource holding Java source for a newer Java than the build's, with the
      * compiler of the JDK running the tests.
      *

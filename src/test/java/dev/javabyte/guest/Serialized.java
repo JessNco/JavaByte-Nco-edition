@@ -14,7 +14,6 @@ import java.io.OutputStream;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -137,7 +136,7 @@ public class Serialized {
         test("notser", () -> new NotSer(), o -> "?");
         test("holder-notser", () -> { Holder h = new Holder(); h.o = new NotSer(); return h; }, o -> "?");
         test("array", () -> new Object[] { new NoUid("a0", 0), null, new int[] {1} }, o -> Arrays.toString((Object[]) o).replaceAll("@.*", ""));
-        test("map", () -> { Map<Object, Object> m = new HashMap<>(); m.put("k", new NoUid("mv", 2)); m.put(Color.RED, new ArrayList<>(Arrays.asList(new NoUid("x", 1)))); return m; }, o -> ((Map<?, ?>) o).size() + " " + ((Map<?, ?>) o).get("k") + " " + ((Map<?, ?>) o).get(Color.RED));
+        test("map", () -> { Map<Object, Object> m = new LinkedHashMap<>(); m.put("k", new NoUid("mv", 2)); m.put(Color.RED, new ArrayList<>(Arrays.asList(new NoUid("x", 1)))); return m; }, o -> ((Map<?, ?>) o).size() + " " + ((Map<?, ?>) o).get("k") + " " + ((Map<?, ?>) o).get(Color.RED));
         test("tree", () -> { Node r = new Node("r"); Node k = new Node("k"); k.parent = r; r.kids.add(k); return r; }, o -> { Node r = (Node) o; return r.n + " " + r.kids.get(0).n + " " + (r.kids.get(0).parent == r); });
         // stream over file + unshared + reset
         ByteArrayOutputStream bo = new ByteArrayOutputStream();

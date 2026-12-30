@@ -174,6 +174,11 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- A method that a class on the class path does not have (another version of the library, or a
+  stand-in with only some of its methods) is answered with an object of the library's when it
+  returns one, instead of null, which stopped the sample at the next call. The gap names the
+  class the sample called, not `java/lang/Object`; a static method is such a gap too, no longer
+  `policy.blocked`; and a missing static field of a primitive type reads as zero.
 - A file exists while it is still open (docs/GAPS.md 16). A file opened for writing through
   `FileOutputStream`, `FileWriter`, `RandomAccessFile`, `Files.newOutputStream` or a file
   channel is on the virtual disk from the open and shows what has been written so far, flushed

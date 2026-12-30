@@ -74,6 +74,9 @@ public final class InvocationRouter {
             return hostCall(owner, name, desc, null, args, false);
         }
         GuestMethod method = cls.findStatic(name, desc);
+        if (method == null && !cls.isAbsentJdkClass() && "java/lang/Object".equals(cls.hostSuperName())) {
+            return absentMethod(cls, owner, name, desc, args);
+        }
         if (method == null) {
             // A static inherited from a JDK superclass, e.g. MyThread.sleep(...).
             return hostCall(cls.hostSuperName(), name, desc, null, args, false);
@@ -104,6 +107,9 @@ public final class InvocationRouter {
             Object builtin = objectMethod(receiver, state, name, desc, args);
             if (builtin != NOT_HANDLED) {
                 return builtin;
+            }
+            if (vm.classes.contains(owner) && "java/lang/Object".equals(state.type.hostSuperName()) && !mayInherit(state.type, name)) {
+                return absentMethod(state.type, owner, name, desc, args);
             }
             return hostCall(hostOwner(owner, state.type), name, desc, receiver, args, false);
         }
@@ -981,6 +987,87 @@ public final class InvocationRouter {
     private Object callResult(String desc, PhantomObject receiver, Object[] args) {
         Object result = placeholderResult(desc, receiver);
         return result != null ? result : requestedBuffer(desc, args);
+    }
+
+    /** True if an interface from outside the interpreted classes gives the class a method of this name, or could (it is missing). */
+    private boolean mayInherit(GuestClass type, String name) {
+        for (String iface : type.allHostInterfaces()) {
+            Class<?> host = vm.host.findClass(iface);
+            if (host == null || java.util.Arrays.stream(host.getMethods()).anyMatch(method -> method.getName().equals(name))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * A call of a method that an interpreted class does not have, and that nothing it extends
+     * could have: the library on the class path is another version than the sample was built
+     * for, or a stand-in written with only some of the class's methods. A JVM throws
+     * {@code NoSuchMethodError}; the real library would have answered. So it is reported and
+     * answered as a call on a missing class is, and an object of one of the library's classes
+     * is made up ({@link #libraryObject}).
+     *
+     * @param type  the class that lacks the method, which a hook can name
+     * @param owner the class the call names
+     */
+    private Object absentMethod(GuestClass type, String owner, String name, String desc, Object[] args) {
+        String method = type.name + '.' + name + desc;
+        Hooks.Hook hook = vm.hooks.forHost(type.name, name, desc);
+        if (hook != null) {
+            return applyHook(hook, method, desc, args);
+        }
+        vm.events.addOnce("absent:" + method, "gap", "phantom-superclass-call",
+                "class", type.name, "method", owner + '.' + name + desc);
+        Object result = callResult(desc, null, args);
+        if (result == null) {
+            result = libraryObject(method, Type.getReturnType(desc));
+        }
+        vm.events.steering().placeholderAnswered(method, desc, args, result);
+        return result;
+    }
+
+    /** A read of a static field that an interpreted class does not have ({@link #absentMethod}): the same value every time. */
+    Object absentStatic(String owner, String name, String desc) {
+        String key = owner + '.' + name;
+        if (!missingStatics.containsKey(key)) {
+            Object made = gap("no field " + key, "()" + desc);
+            missingStatics.put(key, made != null ? made : libraryObject(key, Type.getType(desc)));
+        }
+        return missingStatics.get(key);
+    }
+
+    /** How often each method the library lacks was answered with a made-up object. */
+    private final java.util.Map<String, Integer> libraryObjects = new java.util.HashMap<>();
+
+    /**
+     * An object of a class-path class, for a call that a method missing from the class path
+     * should have answered: built with its no-argument constructor if it has one, so that the
+     * library's own code answers what is asked of it next; the first constant of an enum;
+     * otherwise a placeholder. Null for any other type, the sample's own classes included:
+     * running their constructors where the sample did not would look like its behaviour.
+     *
+     * <p>One method is answered this way {@link #OWN_TYPE_CHAIN} times and with null after
+     * that, so that a walk ({@code while (x != null) x = x.next()}) comes to an end.
+     */
+    private Object libraryObject(String method, Type type) {
+        GuestClass cls = type.getSort() == Type.OBJECT ? vm.classes.find(type.getInternalName()) : null;
+        if (cls == null || !cls.origin.equals("classpath") || libraryObjects.merge(method, 1, Integer::sum) > OWN_TYPE_CHAIN) {
+            return null;
+        }
+        try {
+            if (cls.isEnum()) {
+                Object[] constants = (Object[]) invokeStatic(cls.name, "values", "()[L" + cls.name + ';', new Object[0]);
+                return constants.length == 0 ? null : constants[0];
+            }
+            boolean concrete = (cls.node.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_INTERFACE)) == 0;
+            if (concrete && cls.declared("<init>", "()V") != null) {
+                return vm.instantiate(cls.name, "()V", new Object[0]);
+            }
+        } catch (GuestThrow cannotBeBuilt) {
+            // It needs the running game. The sample can still go on with a placeholder.
+        }
+        return new PhantomObject(cls.name);
     }
 
     /** The largest buffer made for a call on a placeholder, in bytes. A larger request gets null, as before. */

@@ -127,6 +127,7 @@ which may be 0.
 | `screenHeight` | `1080` | Screen height reported by `java.awt.Toolkit` and `GraphicsEnvironment` |
 | `processId` | `6732` | The sample's own process id; programs it starts get higher ids |
 | `jvmArguments` | `[]` | Options `RuntimeMXBean.getInputArguments` reports, such as `-agentlib:jdwp` to trigger debugger checks |
+| `providerCode` | `jdk` | Whose code computes an algorithm the sample asks its own security provider for (a bundled BouncyCastle). `jdk`: the JDK's where the JDK has the algorithm (`gap.provider-substituted`), the provider's own otherwise. `own`: the provider's own wherever it has one, run in the emulator; slow for large data. Signatures, key factories, key pair generators and key agreements are the provider's own either way |
 | `builtInCommands` | `true` | Answer whoami, hostname, ver, echo, chcp, tasklist, wmic, systeminfo, ipconfig, getmac, `reg query` of the keys that identify a machine and PowerShell one-liners for the same facts (whoami, hostname, uname, id and nproc on Linux) from the pretend machine when no `processes` rule matches |
 
 With `clockStart` and `randomSeed` both fixed, two runs of the same sample with the same config

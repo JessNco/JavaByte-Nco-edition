@@ -55,7 +55,7 @@ Everything here also works for a person; it is just written as a procedure.
    | The sample has a list of servers, or generates host names, and only the first is seen | Make the first ones fail: `network.dns: {name: none}`, `network.unknownHosts: fail`, or `fail: refused` / `fail: timeout` on a `network.http` or `network.sockets` rule (docs/CONFIG.md, "Making single hosts fail") |
    | The sample stops after looking up a made-up host name (a sandbox check: a real resolver would not know it) | Set `network.unknownHosts: fail` and list the names that should resolve under `network.dns` |
    | `net.send` whose preview starts `\xac\xed\x00\x05` and names the sample's classes | The sample talks to its server in serialized Java objects. The reply has to be such an object too: build one of the class it expects with the same `serialVersionUID` and fields, serialize it, and give it as `base64` in a `network.sockets` rule. Until then the read ends with `EOFException` |
-   | Event `crypto.provider-added` | The sample registered its own security provider (a bundled BouncyCastle). Its algorithms are answered by the JDK's; `gap.provider-substituted` names each, and `gap.provider-algorithm-missing` one the JDK lacks, after which the sample may stop |
+   | Event `crypto.provider-added` | The sample registered its own security provider (a bundled BouncyCastle). Algorithms the JDK has too are answered by the JDK's (`gap.provider-substituted` names each); the others run on the provider's own code (`crypto.provider-algorithm`). If a result looks wrong after a `gap.provider-substituted`, set `environment.providerCode: own`. `gap.provider-algorithm-missing` names a class the provider's library lacks: add the library to `classpath` |
    | Run ended `sleep-budget` in a retry loop | Supply the reply it is waiting for, or raise `limits.maxSleeps` |
    | Event `lifecycle.silent-loop` or outcome `silent-loop` | Look at its `location` and `stack`: usually a wait on something that failed earlier (check the `gap` events before it). If the sample was only computing, raise `limits.maxSilentInstructions` |
    | An environment check stops the sample early | Add a `hooks` entry forcing the check's result |
@@ -271,14 +271,22 @@ Useful single events:
   was about to send.
 - `crypto.provider-added` (`provider`, `class`), `crypto.provider-removed`: the sample
   registered a security provider of its own with `Security.addProvider`. It is registered
-  for the run only, and none of its algorithm code is run.
+  for the run only.
+- `crypto.provider-algorithm`: `provider`, `engine`, `algorithm`, `class`. The sample asked
+  its own provider for an algorithm and that provider's code computed it, run in the
+  emulator: one the JDK lacks (RIPEMD160, Twofish, a cipher of the sample's own making), a
+  signature, key factory, key pair generator or key agreement, or any algorithm with
+  `environment.providerCode: own`. Keys, input and output are in the usual `crypto` events.
 - `gap.provider-substituted`: `provider`, `engine`, `algorithm`, `answeredBy`. The sample
   asked its own provider for an algorithm and got the JDK's implementation of it, under the
   JDK's spelling where that differs (BouncyCastle's `PKCS7Padding` is the JDK's
   `PKCS5Padding`). For standard algorithms the bytes are the same; say that the provider's
-  own code was not run. `gap.provider-algorithm-missing`: the JDK has no such algorithm
-  (RIPEMD160, Twofish), and the sample got `NoSuchAlgorithmException` where a real run
-  would probably have gone on.
+  own code was not run, or run again with `environment.providerCode: own`.
+  `gap.provider-algorithm-missing` (`class`): the provider names a class for the algorithm
+  that is not among the sample's classes (its library is not on `classpath`, or the class is
+  the JDK's), or the algorithm is of a kind whose provider code is not run (a random source,
+  a TLS context). The sample got `NoSuchAlgorithmException` where a real run would
+  probably have gone on.
 - `net.dns-reverse`: `address`, `result`. A reverse lookup (`getCanonicalHostName`), answered
   by the simulation.
 - `crypto.provider-change`: `provider`, `operation`, `key`. The sample tried to change a

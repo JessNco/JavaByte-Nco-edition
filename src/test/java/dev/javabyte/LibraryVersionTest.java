@@ -37,6 +37,8 @@ class LibraryVersionTest {
                 Fixtures.entryName(GameLibrary.Session.class), partial.toByteArray(),
                 Fixtures.entryName(GameLibrary.Profile.class), Fixtures.classBytes(GameLibrary.Profile.class),
                 Fixtures.entryName(GameLibrary.Kind.class), Fixtures.classBytes(GameLibrary.Kind.class),
+                Fixtures.entryName(GameLibrary.Context.class), Fixtures.classBytes(GameLibrary.Context.class),
+                Fixtures.entryName(GameLibrary.Done.class), Fixtures.classBytes(GameLibrary.Done.class),
                 Fixtures.entryName(GameLibrary.Closed.class), Fixtures.classBytes(GameLibrary.Closed.class)));
         EmulatorConfig config = Fixtures.config(Fixtures.jar(temp, Map.of(), LibraryUser.class));
         config.classpath.add(library.toString());
@@ -45,7 +47,8 @@ class LibraryVersionTest {
 
     /**
      * The sample goes on: an object of the library's is built and answers with the library's
-     * own code, and a walk along such objects ends. Nothing of the sample's own is built.
+     * own code, and a walk along such objects ends. Nothing of the sample's own is built. The
+     * same holds for a class that is missing altogether and returns the library's types.
      */
     @Test
     void missingMembersOfALibraryAreAnsweredAndReported() throws Exception {
@@ -54,7 +57,8 @@ class LibraryVersionTest {
         assertTrue(report.hasOutcome("completed"), Fixtures.outcomes(report));
         assertEquals(List.of("LibraryUser set up", "present: user", "id: 00000000-0000-0001-0000-000000000002", "static: user", "kind: FIRST",
                 "closed: 0", "age: 1", "fields: 1 FIRST", "owner: null", "own: 00000000-0000-0001-0000-000000000002",
-                "walk ended: true"), Fixtures.stdout(report), Fixtures.outcomes(report));
+                "walk ended: true", "context: true null", "single: true", "field: 00000000-0000-0001-0000-000000000002 true",
+                "chain ended: true", "queue ended: true"), Fixtures.stdout(report), Fixtures.outcomes(report));
         assertEquals(1, Fixtures.events(report, "process", "exec").size(), "the payload is reached");
         assertEquals(0, report.events().byCategory("policy").stream().filter(event -> event.action().equals("blocked")).count(),
                 "a method the library lacks is a gap, not a decision of the policy");

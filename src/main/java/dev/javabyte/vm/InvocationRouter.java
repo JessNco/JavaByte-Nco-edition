@@ -450,7 +450,7 @@ public final class InvocationRouter {
             }
             vm.events.addOnce(owner + name + desc, "gap", "phantom-superclass-call",
                     "class", plain.javabyte$state().type.name, "method", owner + '.' + name + desc);
-            Object result = callResult(desc, null, args);
+            Object result = callResult(method, desc, null, args);
             vm.events.steering().placeholderAnswered(method, desc, args, result);
             return result;
         }
@@ -773,7 +773,7 @@ public final class InvocationRouter {
         missingClass(owner);
         String key = owner + '.' + name;
         if (!missingStatics.containsKey(key)) {
-            missingStatics.put(key, placeholderResult("()" + desc, null));
+            missingStatics.put(key, callResult(key, "()" + desc, null, new Object[0]));
         }
         return missingStatics.get(key);
     }
@@ -805,7 +805,7 @@ public final class InvocationRouter {
      */
     private Object phantomCall(String type, String name, String desc, PhantomObject receiver, Object[] args) {
         refusedOnce(type + name + desc, args, "phantom-call", "method", type + '.' + name + desc);
-        Object result = callResult(desc, receiver, args);
+        Object result = callResult(type + '.' + name + desc, desc, receiver, args);
         vm.events.steering().placeholderAnswered(type + '.' + name + desc, desc, args, result);
         return result;
     }
@@ -983,10 +983,19 @@ public final class InvocationRouter {
         }
     }
 
-    /** {@link #placeholderResult} for a call whose arguments are known: they say how large a buffer it was asked for. */
-    private Object callResult(String desc, PhantomObject receiver, Object[] args) {
+    /**
+     * {@link #placeholderResult} for a call: a buffer of the size it was asked for
+     * ({@link #requestedBuffer}) or an object of the class path's ({@link #libraryObject})
+     * where that is null.
+     *
+     * @param method the method called, with its class and descriptor
+     */
+    private Object callResult(String method, String desc, PhantomObject receiver, Object[] args) {
         Object result = placeholderResult(desc, receiver);
-        return result != null ? result : requestedBuffer(desc, args);
+        if (result == null) {
+            result = requestedBuffer(desc, args);
+        }
+        return result != null ? result : libraryObject(method, Type.getReturnType(desc), receiver);
     }
 
     /** True if an interface from outside the interpreted classes gives the class a method of this name, or could (it is missing). */
@@ -1019,10 +1028,7 @@ public final class InvocationRouter {
         }
         vm.events.addOnce("absent:" + method, "gap", "phantom-superclass-call",
                 "class", type.name, "method", owner + '.' + name + desc);
-        Object result = callResult(desc, null, args);
-        if (result == null) {
-            result = libraryObject(method, Type.getReturnType(desc));
-        }
+        Object result = callResult(method, desc, null, args);
         vm.events.steering().placeholderAnswered(method, desc, args, result);
         return result;
     }
@@ -1032,27 +1038,44 @@ public final class InvocationRouter {
         String key = owner + '.' + name;
         if (!missingStatics.containsKey(key)) {
             Object made = gap("no field " + key, "()" + desc);
-            missingStatics.put(key, made != null ? made : libraryObject(key, Type.getType(desc)));
+            missingStatics.put(key, made != null ? made : libraryObject(key, Type.getType(desc), null));
         }
         return missingStatics.get(key);
     }
 
-    /** How often each method the library lacks was answered with a made-up object. */
+    /** How often each method was answered with a made-up object of a class-path class. */
     private final java.util.Map<String, Integer> libraryObjects = new java.util.HashMap<>();
 
     /**
-     * An object of a class-path class, for a call that a method missing from the class path
-     * should have answered: built with its no-argument constructor if it has one, so that the
-     * library's own code answers what is asked of it next; the first constant of an enum;
-     * otherwise a placeholder. Null for any other type, the sample's own classes included:
-     * running their constructors where the sample did not would look like its behaviour.
-     *
-     * <p>One method is answered this way {@link #OWN_TYPE_CHAIN} times and with null after
-     * that, so that a walk ({@code while (x != null) x = x.next()}) comes to an end.
+     * How often one method is answered by {@link #libraryObject}, and with null after that, so
+     * that a loop that takes things until there are none ({@code while ((x = poll()) != null)})
+     * ends. More than a program asks one method for while it starts. A method that returns its
+     * own class gets {@link #OWN_TYPE_CHAIN} instead: it is most often a step of a walk
+     * ({@code next()}, {@code parent()}), which may be recursive.
      */
-    private Object libraryObject(String method, Type type) {
+    private static final int LIBRARY_OBJECTS = 4096;
+
+    /**
+     * An object of a class-path class, for a call that code missing from the class path should
+     * have answered: a method the library lacks, or any call on a missing class. A mod built on
+     * several libraries often has one of them return another's type (Kotlin's coroutines give a
+     * {@code CoroutineContext} of its standard library), and uses the result at once.
+     *
+     * <p>It is the library's only instance if it has one (a Kotlin {@code object}), the first
+     * constant of an enum, or one built with the public no-argument constructor, so that the
+     * library's own code answers what is asked of it next; otherwise a placeholder. Null for
+     * any other type, the sample's own classes included: running their constructors where the
+     * sample did not would look like its behaviour.
+     *
+     * @param receiver the placeholder the call was made on, or null. A chain of calls on
+     *                 placeholders ends in null after {@link #OWN_TYPE_CHAIN} steps, and an
+     *                 array's only element gives null at once, as in {@link #placeholderResult}
+     */
+    private Object libraryObject(String method, Type type, PhantomObject receiver) {
         GuestClass cls = type.getSort() == Type.OBJECT ? vm.classes.find(type.getInternalName()) : null;
-        if (cls == null || !cls.origin.equals("classpath") || libraryObjects.merge(method, 1, Integer::sum) > OWN_TYPE_CHAIN) {
+        if (cls == null || !cls.origin.equals("classpath") || (receiver != null && (receiver.arrayElement || receiver.depth >= OWN_TYPE_CHAIN))
+                || libraryObjects.merge(method, 1, Integer::sum)
+                        > (type.getInternalName().equals(method.substring(0, method.indexOf('.'))) ? OWN_TYPE_CHAIN : LIBRARY_OBJECTS)) {
             return null;
         }
         try {
@@ -1060,14 +1083,20 @@ public final class InvocationRouter {
                 Object[] constants = (Object[]) invokeStatic(cls.name, "values", "()[L" + cls.name + ';', new Object[0]);
                 return constants.length == 0 ? null : constants[0];
             }
-            boolean concrete = (cls.node.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_INTERFACE)) == 0;
-            if (concrete && cls.declared("<init>", "()V") != null) {
+            dev.javabyte.model.FieldRef only = cls.resolveField("INSTANCE", 'L' + cls.name + ';');
+            Object instance = only != null && only.isStatic() ? vm.fields.getStatic(only) : null;
+            if (instance != null) {
+                return instance;
+            }
+            GuestMethod constructor = cls.declared("<init>", "()V");
+            if ((cls.node.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_INTERFACE)) == 0
+                    && constructor != null && (constructor.node.access & Opcodes.ACC_PUBLIC) != 0) {
                 return vm.instantiate(cls.name, "()V", new Object[0]);
             }
         } catch (GuestThrow cannotBeBuilt) {
             // It needs the running game. The sample can still go on with a placeholder.
         }
-        return new PhantomObject(cls.name);
+        return new PhantomObject(cls.name, false, receiver == null ? 0 : receiver.depth + 1);
     }
 
     /** The largest buffer made for a call on a placeholder, in bytes. A larger request gets null, as before. */

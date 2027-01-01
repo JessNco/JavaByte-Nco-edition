@@ -304,7 +304,8 @@ Useful single events:
   or another placeholder; an array result is never null, and holds one placeholder element
   when the element's class is missing too (a missing enum's `values()`), so a loop over it
   runs once; a `List`, `Map`, `Iterator` or `Optional` result is empty; an NIO
-  buffer is a zeroed one of the size the call's last `int` names (`MemoryUtil.memAlloc(n)`). In the sample's own
+  buffer is a zeroed one of the size the call's last `int` names (`MemoryUtil.memAlloc(n)`); a result of a class on `classpath` is a new object of that class,
+  its only instance, or a placeholder. In the sample's own
   output a placeholder prints as `pkg.Type@hash`. Every constant of a missing enum is ordinal 0, so which branch of a `switch` runs
   is the emulator's choice. The class literal of a missing class is a class object with the
   right name and no members.

@@ -174,6 +174,11 @@ Notable changes, newest first. The report's JSON layout has its own version,
 - `Package` metadata comes from the sample's `MANIFEST.MF`.
 
 ### Fixes
+- A call on a missing class whose result is a class on the class path gives an object of that
+  class instead of null, as a method missing from such a class already did. Kotlin mods set up
+  their work with `Dispatchers.Default + SupervisorJob() + ...`; with the coroutines library
+  missing and Kotlin's standard library present, that stopped them with a
+  `NullPointerException`. The one instance of a Kotlin `object` is used where there is one.
 - A sample's own objects go through `ObjectOutputStream` and `ObjectInputStream` (GAPS 51).
   Before, the first `writeObject` of a sample class threw `NotSerializableException`, so a
   remote-access tool that exchanges packet objects with its server, or saves its config

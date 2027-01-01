@@ -2,7 +2,8 @@ package dev.javabyte.guest.sim;
 
 /**
  * Simulated sample: a client mod that asks the game who is playing before its payload, with
- * methods the {@link GameLibrary} on the class path does not have.
+ * methods the {@link GameLibrary} on the class path does not have, and sets up its work with a
+ * second library that is missing and gives objects of the first.
  */
 public final class LibraryUser {
 
@@ -38,6 +39,22 @@ public final class LibraryUser {
             steps++;
         }
         System.out.println("walk ended: " + (steps < 1000));
+
+        // As a Kotlin mod writes its scope: Dispatchers.Default + SupervisorJob() + CoroutineName("mod").
+        GameLibrary.Context context = GameLibrary.Scopes.main().plus(GameLibrary.Scopes.job()).plus(GameLibrary.Scopes.job());
+        System.out.println("context: " + (context != null) + ' ' + context.describe());
+        System.out.println("single: " + (GameLibrary.Scopes.done() == GameLibrary.Done.INSTANCE));
+        System.out.println("field: " + GameLibrary.Scopes.owner.id() + ' ' + (GameLibrary.Scopes.owner == GameLibrary.Scopes.owner));
+        steps = 0;
+        for (GameLibrary.Context at = context; at != null && steps < 100_000; at = at.plus(context)) {
+            steps++;
+        }
+        System.out.println("chain ended: " + (steps < 100_000));
+        steps = 0;
+        while (GameLibrary.Scopes.poll() != null && steps < 100_000) {
+            steps++;
+        }
+        System.out.println("queue ended: " + (steps < 100_000));
         Runtime.getRuntime().exec("payload-after-library.exe");
     }
 }
